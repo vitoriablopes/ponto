@@ -7,6 +7,29 @@ const worker = () => (S.cfg.notion?.url || '').replace(/\/+$/, '');
 export const linked = () => !!(G().on && G().refresh);
 export const workerOk = () => !!worker();
 
+/** Passo a passo do que pode estar errado na conexão. Devolve [{ok, txt}] */
+export async function diagnose() {
+  const out = [], add = (ok, txt) => out.push({ ok, txt });
+  if (!worker()) { add(false, 'Falta o endereço do conector (Ajustes › Notion).'); return out; }
+  let chk;
+  try {
+    const r = await fetch(worker() + '/google/check');
+    if (r.status === 404) { add(false, 'O conector está com o código antigo. Cole o notion-worker.js novo no Cloudflare e clique em Deploy.'); return out; }
+    chk = await r.json();
+  } catch (e) { add(false, 'Não consegui falar com o conector (' + worker() + '). Confira o endereço e se o app está no endereço permitido.'); return out; }
+  if (!chk.versao) { add(false, 'O conector está com o código antigo. Cole o notion-worker.js novo no Cloudflare e clique em Deploy.'); return out; }
+  add(true, 'Conector atualizado.');
+  add(!!chk.clientId, chk.clientId ? 'GOOGLE_CLIENT_ID configurado.' : 'Falta a variável GOOGLE_CLIENT_ID no Worker.');
+  add(!!chk.clientSecret, chk.clientSecret ? 'GOOGLE_CLIENT_SECRET configurado.' : 'Falta a variável GOOGLE_CLIENT_SECRET (como Secret) no Worker.');
+  const here = location.origin;
+  add(chk.origensPermitidas.some((o) => here.startsWith(o)), chk.origensPermitidas.some((o) => here.startsWith(o)) ? 'Este endereço do app é permitido.' : `O app está em ${here}, que não está em ALLOWED_ORIGINS do Worker.`);
+  out.redirect = chk.redirect;
+  const g = G();
+  if (!g.refresh) { add(false, 'Ainda não há login do Google salvo. Toque em Conectar.' + (g.lastErr ? ' Último erro: ' + g.lastErr : '')); return out; }
+  try { await token(); add(true, 'Login do Google válido.'); } catch (e) { add(false, 'Login: ' + e.message); return out; }
+  try { const l = await calendars(); add(true, `Google Agenda respondeu: ${l.length} agenda(s).`); } catch (e) { add(false, 'Google Agenda: ' + e.message + (/has not been used|disabled/i.test(e.message) ? ' → ative a Google Calendar API no Google Cloud (projeto atelier-cebcb).' : '')); }
+  return out;
+}
 export function connect() {
   if (!worker()) throw new Error('Configure o endereço do conector em Ajustes › Notion primeiro (o mesmo Worker serve para os dois).');
   const ret = location.origin + location.pathname;
@@ -15,11 +38,19 @@ export function connect() {
 }
 export function receive(d) {
   if (!d || d.type !== 'ponto-google') return false;
-  if (!d.access_token) throw new Error(d.error || 'Login cancelado.');
+  if (!d.access_token) { G().lastErr = d.error || 'login cancelado'; saveCfg(); throw new Error(hint(d.error) || 'Login cancelado.'); }
+  delete G().lastErr;
   const g = G();
   g.on = true; g.access = d.access_token; g.refresh = d.refresh_token || g.refresh; g.exp = Date.now() + (+d.expires_in || 3600) * 1000;
   saveCfg();
   return true;
+}
+function hint(e) {
+  if (!e) return '';
+  if (/redirect_uri_mismatch/i.test(e)) return 'O endereço de redirecionamento no Google Cloud não bate com o do conector (veja “Verificar conexão”).';
+  if (/invalid_client/i.test(e)) return 'O ID ou a chave secreta do Google no Worker estão errados.';
+  if (/access_denied/i.test(e)) return 'O Google negou o acesso: confira se o app está publicado (ou se seu e-mail é usuário de teste) na tela de permissão OAuth.';
+  return e;
 }
 export function disconnect() { S.cfg.gcal = { on: false, cals: [] }; CACHE.clear(); saveCfg(); }
 
@@ -39,7 +70,7 @@ async function api(method, path, body) {
   const r = await fetch(API + path, { method, headers: { Authorization: 'Bearer ' + tk, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
   if (r.status === 204) return {};
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error?.message || 'Google Agenda: erro ' + r.status);
+  if (!r.ok) { const m = j.error?.message || 'erro ' + r.status; G().lastErr = m; throw new Error(/has not been used|is disabled/i.test(m) ? 'A Google Calendar API não está ativada no Google Cloud (projeto atelier-cebcb).' : m); }
   return j;
 }
 

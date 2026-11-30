@@ -775,3 +775,36 @@ body.fitpage #view > .ph { flex: none; }
 .cd.out { visibility: hidden; }
 .cd small.mon { display: block; font-size: 9px; line-height: 1; color: var(--muted); text-transform: lowercase; }
 #bar:has(a:nth-child(7)) a { font-size: 12px; padding-left: 0; padding-right: 0; }
+
+/* tamanho e encaixe */
+.fitbox { border: 1px solid var(--line); border-radius: 14px; padding: 4px 12px 10px; margin: 12px 0; }
+.fitbox .lab { margin-top: 12px; }
+.fitrow { display: grid; grid-template-columns: 1fr; gap: 4px; margin: 8px 0; }
+.fitrow .fitl { color: var(--muted); font-size: 13.5px; }
+.fitrow .seg { display: flex; flex-wrap: nowrap; width: 100%; }
+.fitrow .seg button { flex: 1 1 0; min-width: 0; padding-left: 4px; padding-right: 4px; white-space: nowrap; font-size: 14.5px; }
+@media (min-width: 600px) { .fitrow { grid-template-columns: 110px 1fr; align-items: center; gap: 10px; } }
+.fitsum { margin: 12px 0 6px; padding: 10px 12px; background: var(--hi); border-radius: 10px; font-size: 14.5px; line-height: 1.45; color: var(--ink); }
+/* posição do conteúdo */
+.tile.fcenter:not(.scalefit), .tile.hcenter:not(.scalefit) { display: flex; flex-direction: column; }
+.tile.fcenter:not(.scalefit) > .tb, .tile.hcenter:not(.scalefit) > .tb { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
+.tile.fcenter:not(.scalefit) > .tb { justify-content: safe center; }
+.tile.hcenter:not(.scalefit) > .tb { align-items: safe center; text-align: center; }
+.tile.hcenter .tbi { display: flex; flex-direction: column; align-items: center; text-align: center; }
+.tile.hcenter .tt { text-align: center; }
+/* espalhar e ajustar: o widget ocupa a largura, mais largo e espaçado */
+.tile.wfill .hday { justify-content: space-between; }
+.tile.wfill .hday .hd { flex: 1 1 0; justify-content: center; min-width: max-content; }
+.tile.wfill .mpick { justify-content: space-between; }
+.tile.wfill .mpick .mdot { flex: 0 0 auto; }
+.tile.wfill .cnts { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); justify-content: stretch; }
+.tile.wfill .cnts .cn { width: 100%; }
+.mday + .mpick small { display: none; }
+.fitbox > .lab { color: var(--ink); font-weight: 500; font-size: 15px; margin-top: 16px; }
+.fitbox > .lab:first-child { margin-top: 10px; }
+
+.gdiag { margin: 10px 0; padding: 10px 12px; border-radius: 10px; background: var(--hi); }
+.gdiag p { margin: 4px 0; font-size: 14.5px; }
+.gdiag .ok { color: var(--ink); }
+.gdiag .bad { color: var(--red); }
+.gred { display: block; padding: 8px 10px; background: var(--paper); border-radius: 8px; font-size: 13px; word-break: break-all; user-select: all; }

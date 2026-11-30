@@ -130,10 +130,15 @@ function tplMatch(m, kn, key) {
 function pickTpl(kn, key) {
   const hits = (S.cfg.modelos || []).filter((m) => tplMatch(m, kn, key));
   const main = hits.find((m) => !m.junta);
-  const base = main ? main.tiles || [] : tplFor(kn, key);
   const extra = hits.filter((m) => m.junta && m !== main);
-  if (!extra.length) return base;
-  return [...base, ...extra.flatMap((m) => clone(m.tiles || []).map((t) => ({ ...t, id: t.id + '-' + m.id.slice(0, 4) })))];
+  if (!main?.src && !extra.some((m) => m.src)) {
+    const base = main ? main.tiles || [] : tplFor(kn, key);
+    if (!extra.length) return base;
+    return [...base, ...extra.flatMap((m) => clone(m.tiles || []).map((t) => ({ ...t, id: t.id + '-' + m.id.slice(0, 4) })))];
+  }
+  const target = { kind: KIND_OF[kn], key, id: KIND_OF[kn] + '-' + key };
+  const base = main ? adaptTiles(clone(main.tiles || []), main, target) : clone(tplFor(kn, key));
+  return [...base, ...extra.flatMap((m) => adaptTiles(clone(m.tiles || []).map((t) => ({ ...t, id: t.id + '-' + m.id.slice(0, 4) })), m, target))];
 }
 function condSummary(w, kind) {
   const mo = w.months?.length ? ` (só em ${w.months.map((i) => MES3[i]).join(', ')})` : '';
@@ -162,10 +167,50 @@ function tplSummary(m) {
 function freshTiles(tiles, keepContent = true) {
   return clone(tiles).map((t) => {
     t.id = uid();
-    if (t.items) t.items = keepContent ? t.items.map((it) => ({ ...it, id: uid(), done: false, doneAt: '', nid: undefined, np: undefined })) : [];
+    if (t.items) t.items = keepContent ? t.items.map((it) => ({ ...it, id: uid(), done: false, doneAt: '', nid: undefined, np: undefined, gev: undefined })) : [];
     if (!keepContent && 'text' in t) t.text = '';
     return t;
   });
+}
+const KIND_OF = { dia: 'd', semana: 'w', mes: 'm', ano: 'y' };
+/** Página (dia/semana/mês/ano) de um tipo que contém a data k. */
+function pageAt(kind, k) {
+  const d = parse(k);
+  if (kind === 'd') return { kind, key: k };
+  if (kind === 'w') return { kind, key: ymd(weekStartOf(d)) };
+  if (kind === 'm') return { kind, key: k.slice(0, 7) };
+  if (kind === 'y') return { kind, key: k.slice(0, 4) };
+  return null;
+}
+/**
+ * Adapta grades de um modelo à página onde ele entra: as datas das tarefas andam junto
+ * (o que era "do dia do modelo" vira "do dia desta página") e grades ligadas à semana/mês/ano
+ * da página do modelo passam a apontar para a semana/mês/ano desta página.
+ */
+function adaptTiles(tiles, m, target) {
+  if (!m?.src) return tiles;
+  const tday = ctxDay(target), shift = Math.round((parse(tday) - parse(m.src)) / 864e5);
+  const ids = new Map(m.ids || []);
+  for (const t of tiles) {
+    if (shift && t.items) for (const it of t.items) { if (isDate(it.due)) it.due = ymd(addDays(parse(it.due), shift)); it.created = today(); }
+    if (t.link?.pg) {
+      if (t.link.pg === m.srcPage) { // grade ligada a outra grade da própria página do modelo
+        const nt = tiles.find((x) => x.id === ids.get(t.link.tile) || x.id === t.link.tile);
+        if (nt && nt !== t) t.link = { pg: target.id, tile: nt.id };
+        continue;
+      }
+      const lp = S.pages[t.link.pg];
+      if (!lp || !['d', 'w', 'm', 'y'].includes(lp.kind)) continue;
+      const [a, b] = pageRange(lp);
+      if (!(m.src >= a && m.src <= b)) continue; // só o que é "a semana/mês/ano do modelo"
+      const at = pageAt(lp.kind, tday), id2 = lp.kind + '-' + at.key;
+      if (id2 === lp.id) continue;
+      const np = getPage(lp.kind, at.key), st = lp.tiles.find((x) => x.id === t.link.tile);
+      const match = np.tiles.find((x) => x.id === t.link.tile) || (st && (np.tiles.find((x) => !x.link && x.type === st.type && x.title === st.title) || np.tiles.filter((x) => !x.link && x.type === st.type)[lp.tiles.filter((x) => x.type === st.type).indexOf(st)]));
+      if (match) { if (np.virtual) { delete np.virtual; savePage(np); } t.link = { pg: np.id, tile: match.id }; }
+    }
+  }
+  return tiles;
 }
 // ---------------- rotinas ----------------
 // S.cfg.rotinas = [{id, name, days:[0..6], items:[{id, text, cat}]}]
@@ -270,14 +315,17 @@ function listTileOf(p) {
 // ---------------- itens ----------------
 const notionOk = (p) => !isT(p);
 // ---------------- Google Agenda ----------------
+let GDIAG = null;
 function gcalHTML() {
   const g = S.cfg.gcal || {};
   if (!GC.workerOk()) return '<p class="muted">Usa o mesmo conector do Notion. Primeiro coloque o endereço do conector em Ajustes › Notion; depois siga o passo a passo do arquivo AGENDA-E-AVISOS.md.</p>';
-  if (!GC.linked()) return `<p class="muted">Conecte para ver os eventos ao tocar num dia do calendário, criar e editar eventos.</p><button class="btn prim" data-gcon>Conectar Google Agenda</button>`;
+  const diag = GDIAG ? `<div class="gdiag">${GDIAG.map((x) => `<p class="${x.ok ? 'ok' : 'bad'}">${x.ok ? '✓' : '✗'} ${esc(x.txt)}</p>`).join('')}${GDIAG.redirect ? `<p class="muted">Endereço de redirecionamento para pôr no Google Cloud (Credenciais › seu ID do cliente OAuth › URIs de redirecionamento autorizados):</p><code class="gred">${esc(GDIAG.redirect)}</code>` : ''}</div>` : '';
+  const btns = `<button data-gdiag>${GDIAG === null ? 'Verificar conexão' : 'Verificar de novo'}</button>`;
+  if (!GC.linked()) return `<p class="muted">Conecte para ver os eventos ao tocar num dia do calendário, criar e editar eventos.</p>${g.lastErr ? `<p class="muted danger">Último erro: ${esc(g.lastErr)}</p>` : ''}<div class="chips"><button class="btn prim" data-gcon>Conectar Google Agenda</button>${btns}</div>${diag}`;
   return `<p class="muted">Agendas que aparecem no Ponto:</p>
     ${g.list ? `<div class="chips">${g.list.map((c) => `<button data-gcal="${esc(c.id)}" aria-pressed="${(g.cals || []).includes(c.id)}"><i class="gdot" style="background:${esc(c.color || '#888')}"></i>${esc(c.name)}</button>`).join('')}</div>` : '<p class="muted">Carregando agendas…</p>'}
     <p class="muted">No calendário do mês, em ⋯ › “Ao tocar num dia”, escolha “Mostrar o dia aqui” para ver eventos e tarefas do dia, criar eventos e ir para a página do dia. Em Símbolos, marque “não mostrar nos calendários” nos que não devem aparecer.</p>
-    <div class="chips"><button data-greload>Atualizar lista de agendas</button><button class="danger" data-goff>Desconectar</button></div>`;
+    <div class="chips"><button data-greload>Atualizar lista de agendas</button>${btns}<button class="danger" data-goff>Desconectar</button></div>${diag}`;
 }
 function avisosHTML() {
   const A = (() => { try { return JSON.parse(localStorage.getItem('ponto:avisos')) || {}; } catch (e) { return {}; } })();
@@ -313,18 +361,29 @@ async function avisosClick(d) {
   } catch (err) { toast(err.message); }
   render();
 }
+/** Tarefas de um dia: as da página do dia e as de qualquer outra página com data (prazo) nesse dia. */
+function dayTasks(k) {
+  const out = [], seen = new Set();
+  const own = S.pages['d-' + k];
+  if (own && !own.del) for (const t of own.tiles) if (t.type === 'lista' && !t.link) for (const it of t.items) { seen.add(it.id); out.push({ p: own, t, it }); }
+  for (const p of Object.values(S.pages)) {
+    if (!p || p.del || p.id === 'd-' + k || !p.tiles) continue;
+    for (const t of p.tiles) if (t.type === 'lista' && !t.link) for (const it of t.items || []) if (it.due === k && !seen.has(it.id)) { seen.add(it.id); out.push({ p, t, it }); }
+  }
+  return out;
+}
 /** Toque num dia do calendário: eventos do Google + tarefas do Ponto + ir para o dia. */
 function daySheet(k) {
   let evs = GC.linked() ? GC.cached(k) : [], loading = GC.linked(), err = '';
   const d = parse(k);
   const tm = (x) => (x.allDay ? 'dia todo' : x.start.slice(11, 16) + (x.end ? '–' + x.end.slice(11, 16) : ''));
   const draw = () => {
-    const its = dayItems(k).filter(({ it }) => !catOf(it.cat).nocal);
+    const its = dayTasks(k).filter(({ it }) => !catOf(it.cat).nocal);
     return `<div class="shh"><h3>${cap(DIAS[d.getDay()])}, ${d.getDate()} de ${MESES[d.getMonth()]}</h3><button class="lk" data-close>fechar</button></div>
     <button class="btn prim wide" data-dsgo>Ir para o dia</button>
     ${GC.linked() ? `<p class="lab">Agenda</p>${(evs || []).map((x, i) => `<button class="evrow" data-ev="${i}"><i class="gdot" style="background:${esc(x.colorId ? GC.COLORS[x.colorId] : GC.calOf(x.cal)?.color || '#888')}"></i><span class="evt">${esc(tm(x))}</span><span class="evn">${esc(x.title)}</span></button>`).join('') || (loading ? '' : '<p class="muted">Nenhum evento.</p>')}${loading ? '<p class="muted">Buscando eventos…</p>' : ''}${err ? `<p class="muted danger">${esc(err)}</p>` : ''}
       <button class="lk" data-evnew>+ evento</button>` : '<p class="muted">Conecte o Google Agenda em Ajustes para ver eventos aqui.</p>'}
-    <p class="lab">Tarefas</p>${its.length ? `<ul class="items dsl">${its.map(({ t, it }) => { const c = catOf(it.cat); return `<li class="${it.done ? 'done' : ''}${it.done && c.strike ? ' strike' : ''}"><button class="sym" data-dstog="${t.id}|${it.id}" aria-label="Concluir ${esc(it.text)}">${svg(c.shape, c.color, filledOf(it), 18)}</button><span class="tx">${esc(it.text)}</span></li>`; }).join('')}</ul>` : '<p class="muted">Nenhuma tarefa neste dia.</p>'}`;
+    <p class="lab">Tarefas</p>${its.length ? `<ul class="items dsl">${its.map(({ t, it, p: pg }) => { const c = catOf(it.cat); return `<li class="${it.done ? 'done' : ''}${it.done && c.strike ? ' strike' : ''}"><button class="sym" data-dstog="${pg.id}|${t.id}|${it.id}" aria-label="Concluir ${esc(it.text)}">${svg(c.shape, c.color, filledOf(it), 18)}</button><span class="tx">${esc(it.text)}${pg.id !== 'd-' + k ? `<small class="muted"> · ${esc(pageName(pg))}</small>` : ''}</span></li>`; }).join('')}</ul>` : '<p class="muted">Nenhuma tarefa neste dia.</p>'}`;
   };
   const load = (redraw) => { if (!GC.linked()) return; loading = true; GC.eventsOf(k).then((x) => { evs = x; err = ''; }).catch((e2) => { err = e2.message; }).finally(() => { loading = false; if (SHEET) redraw(); }); };
   openSheet(draw, {
@@ -334,7 +393,7 @@ function daySheet(k) {
       if ('dsgo' in dd) { closeSheet(); go('dia/' + k); }
       else if (dd.ev != null) eventSheet(k, evs[+dd.ev], () => daySheet(k));
       else if ('evnew' in dd) eventSheet(k, null, () => daySheet(k));
-      else if (dd.dstog) { const [tid, iid] = dd.dstog.split('|'); const p = getPage('d', k), t = findTile(p, tid), it = t?.items.find((x) => x.id === iid); if (it && !catOf(it.cat).fix) { it.done = !it.done; it.doneAt = it.done ? today() : ''; commit(p); NT.queueItem(p.id, t.id, it.id); redraw(); } }
+      else if (dd.dstog) { const [pid, tid, iid] = dd.dstog.split('|'); const p = S.pages[pid] || getPage('d', k), t = findTile(p, tid), it = t?.items.find((x) => x.id === iid); if (it && !catOf(it.cat).fix) { it.done = !it.done; it.doneAt = it.done ? today() : ''; commit(p); NT.queueItem(p.id, t.id, it.id); redraw(); } }
     },
     close() { render(); },
   });
@@ -636,7 +695,9 @@ function scaleFit() {
       if (!wfit) inner.style.width = cw / s2 + 'px';
       inner.style.transform = s2 < 1 ? `scale(${s2})` : '';
     }
-    if (el.classList.contains('fcenter')) { const off = Math.max(0, (ch - inner.scrollHeight * s2) / 2); inner.style.transform = `translateY(${off}px)` + (s2 < 1 ? ` scale(${s2})` : ''); }
+    const offY = el.classList.contains('fcenter') ? Math.max(0, (ch - inner.scrollHeight * s2) / 2) : 0;
+    const offX = el.classList.contains('hcenter') && wfit ? Math.max(0, (cw - inner.scrollWidth * s2) / 2) : 0;
+    if (offX || offY) inner.style.transform = `translate(${offX}px, ${offY}px)` + (s2 < 1 ? ` scale(${s2})` : '');
   });
 }
 new ResizeObserver(() => { clearTimeout(window.__sf); window.__sf = setTimeout(scaleFit, 80); }).observe(view);
@@ -767,7 +828,7 @@ function tileHTML(lt, lp) {
   const ov = h ? (t.ov || 'rola') : 'cresce';
   const zoomed = ZOOM === t.id;
   const fitW = lt.fitW || 'quebra', scale = fitW === 'encolhe' || (h && ov === 'encolhe');
-  return `<section class="tile ty-${t.type}${t.type === 'lista' && ADDING === lt.id ? ' adding' : ''}${h ? ' fixh ov-' + ov : ''}${editing ? ' ed' : ''}${zoomed ? ' zoomed' : ''}${scale ? ' scalefit' : ''}${fitW === 'rola' ? ' xscroll' : ''}${fitW === 'encolhe' ? ' wfit' : ''}${['habitos', 'humor', 'contador'].includes(t.type) ? ' cp-' + (lt.compact || 'auto') : ''}${scale && lt.fitAlign === 'centro' ? ' fcenter' : ''}" data-tile="${t.id}" style="--w:${w};${h ? `--h:${h};` : ''}--fw:${h || 2};">
+  return `<section class="tile ty-${t.type}${t.type === 'lista' && ADDING === lt.id ? ' adding' : ''}${h ? ' fixh ov-' + ov : ''}${editing ? ' ed' : ''}${zoomed ? ' zoomed' : ''}${scale ? ' scalefit' : ''}${fitW === 'rola' ? ' xscroll' : ''}${fitW === 'encolhe' ? ' wfit' : ''}${hasCompact(t) ? ' cp-' + (lt.compact || 'auto') : ''}${lt.fitAlign === 'centro' ? ' fcenter' : ''}${lt.fitAlignH === 'centro' ? ' hcenter' : ''}${fitW === 'quebra' ? ' wfill' : ''}" data-tile="${t.id}" style="--w:${w};${h ? `--h:${h};` : ''}--fw:${h || 2};">
     ${editing ? `<button class="tmenu" data-tmenu aria-label="Ajustar grade">${ICON.dots}</button><button class="tgrip" data-tgrip aria-label="Arrastar para mover">${ICON.grip}</button><span class="rz rz-r" data-rz="r" aria-hidden="true"></span><span class="rz rz-b" data-rz="b" aria-hidden="true"></span><span class="rz rz-c" data-rz="c" aria-hidden="true"></span>` : ''}${zoomed ? `<button class="tmenu" data-unzoom aria-label="Fechar">${ICON.ok}</button>` : ''}${!editing && lt.sendBtn && t.type === 'lista' && NT.ready() ? `<button class="tsendb" data-tsendb aria-label="Enviar ao Notion o que esta grade mostra" title="Enviar ao Notion">${ICON.send || '↗'}</button>` : ''}${title}<div class="tb">${scale ? `<div class="tbi">${body}</div>` : body}</div>${h && ov === 'ampliar' && !zoomed ? `<button class="zoomb" data-zoom aria-label="Ampliar grade">${ICON.zoom}</button>` : ''}</section>`;
 }
 
@@ -891,7 +952,7 @@ function periodCalHTML(t, p) {
     const its = dayItems(k).filter(({ it }) => !catOf(it.cat).nocal);
     const dots = show === 'simbolos' ? its.slice(0, 4).map(({ it }) => { const c = catOf(it.cat); return svg(c.shape, c.color, filledOf(it), 8); }).join('') + (its.length > 4 ? '<i>+</i>' : '') : '';
     const txt = show === 'texto' ? its.slice(0, 3).map(({ it }) => `<span class="${filledOf(it) && !catOf(it.cat).fix ? 'dn' : ''}">${esc(it.text)}</span>`).join('') : '';
-    return `<button class="cd${its.length ? ' has' : ''}${k === td ? ' now' : ''}${show === 'texto' ? ' wt' : ''}" ${t.calClick === 'mostrar' ? `data-calday="${k}"` : `data-go="dia/${k}"`}><b>${label}</b>${show === 'simbolos' ? `<span class="dots">${dots}</span>` : show === 'texto' ? `<span class="ctx">${txt}</span>` : ''}</button>`;
+    return `<button class="cd${its.length ? ' has' : ''}${k === td ? ' now' : ''}${show === 'texto' ? ' wt' : ''}" ${t.calClick !== 'dia' ? `data-calday="${k}"` : `data-go="dia/${k}"`}><b>${label}</b>${show === 'simbolos' ? `<span class="dots">${dots}</span>` : show === 'texto' ? `<span class="ctx">${txt}</span>` : ''}</button>`;
   };
   const dows = `<div class="dows">${[0, 1, 2, 3, 4, 5, 6].map((i) => `<span>${DL[(i + ws) % 7]}</span>`).join('')}</div>`;
   if (t.pcal === 'todos') {
@@ -930,7 +991,7 @@ function monthHTML(t, p) {
     let heat = '';
     if (t.calHeat === 'humor') { const v = S.marks.mood?.[k]; if (v) heat = moodsOf()[v - 1] ? `background:${moodsOf()[v - 1][1]}55` : ''; }
     else if (t.calHeat) { const h = habOf(t.calHeat); if (h && S.marks.m[h.id]?.[k]) heat = `background:${h.color}40`; }
-    cells += `<button class="cd${its.length ? ' has' : ''}${k === td ? ' now' : ''}${p.kind === 'd' && k === p.key ? ' sel' : ''}${show === 'texto' ? ' wt' : ''}" style="${heat}" ${t.calClick === 'mostrar' ? `data-calday="${k}"` : `data-go="dia/${k}"`} aria-label="${d} de ${MESES[first.getMonth()]}"><b>${d}</b>${show === 'simbolos' ? `<span class="dots">${dots}</span>` : ''}${txt ? `<span class="ctx">${txt}</span>` : ''}</button>`;
+    cells += `<button class="cd${its.length ? ' has' : ''}${k === td ? ' now' : ''}${p.kind === 'd' && k === p.key ? ' sel' : ''}${show === 'texto' ? ' wt' : ''}" style="${heat}" ${t.calClick !== 'dia' ? `data-calday="${k}"` : `data-go="dia/${k}"`} aria-label="${d} de ${MESES[first.getMonth()]}"><b>${d}</b>${show === 'simbolos' ? `<span class="dots">${dots}</span>` : ''}${txt ? `<span class="ctx">${txt}</span>` : ''}</button>`;
   }
   const yr = first.getFullYear() !== new Date().getFullYear() ? ' ' + first.getFullYear() : '';
   return `<div class="ch"><button class="ib sm" data-off="-1" aria-label="Mês anterior">${ICON.l}</button><button class="chl" data-go="mes/${ymd(first).slice(0, 7)}">${cap(MESES[first.getMonth()])}${yr}</button><button class="ib sm" data-off="1" aria-label="Próximo mês">${ICON.r}</button></div>
@@ -943,7 +1004,7 @@ function weekHTML(t, p) {
   for (let i = 0; i < 7; i++) {
     const d = addDays(a, i), k = ymd(d);
     const its = dayItems(k).filter(({ it }) => !catOf(it.cat).nocal).map(({ t: lt, it }) => { const c = catOf(it.cat); return `<li class="${it.done ? 'done' : ''}${it.done && c.strike ? ' strike' : ''}"><button class="sym xs" data-wtog="${k}|${lt.id}|${it.id}" aria-label="Concluir ${esc(it.text)}">${svg(c.shape, c.color, filledOf(it), 14)}</button><span>${esc(it.text)}</span></li>`; }).join('');
-    rows += `<div class="wd${k === td ? ' now' : ''}"><button class="wl" data-go="dia/${k}"><span>${DIAS3[d.getDay()]}</span><b>${d.getDate()}</b></button>
+    rows += `<div class="wd${k === td ? ' now' : ''}"><button class="wl" ${t.calClick !== 'dia' ? `data-calday="${k}"` : `data-go="dia/${k}"`}><span>${DIAS3[d.getDay()]}</span><b>${d.getDate()}</b></button>
       <div class="wc"><ul>${its}</ul>${WADD === k ? `<input class="addin" data-waddin="${k}" placeholder="Adicionar em ${DIAS[d.getDay()]}…" enterkeyhint="enter" autocomplete="off">` : ''}</div>
       <button class="ib sm wadd" data-wadd="${k}" aria-label="Adicionar em ${DIAS[d.getDay()]}">+</button></div>`;
   }
@@ -1575,22 +1636,14 @@ function tileSheet(tid) {
     ${t.type === 'humor' ? `<p class="lab">Mostrar</p>${seg('mper', t.mper || 'mes', [['dia', 'Só o humor do dia'], ['mes', 'Mês'], ['ano', 'Ano em pixels']])}
       <div class="row">${t.mper === 'dia' ? seg('mlab', t.mlab === false ? 0 : 1, [[1, 'Com a data'], [0, 'Sem a data']]) : seg('mpick', t.mpick === false ? 0 : 1, [[1, 'Com os botões de hoje'], [0, 'Só a grade']])}${seg('mleg', (t.mper === 'dia' ? !!t.mleg : t.mleg !== false) ? 1 : 0, [[1, 'Com legenda'], [0, 'Sem legenda']])}</div>
       <p class="muted">Quais humores existem, nomes e cores: Ajustes › Humor.</p>` : ''}
-    ${['habitos', 'humor', 'contador'].includes(t.type) ? `<p class="lab">Em espaço pequeno</p>${seg('compact', t.compact || 'auto', [['auto', 'Versão reduzida quando faltar espaço'], ['sim', 'Sempre reduzida'], ['nao', 'Nunca: só diminui até caber']])}
-      <p class="muted">A versão reduzida mostra só o essencial (ex.: só o símbolo do hábito, que cabe num quadradinho 1×1).${t.compact === 'nao' ? ' Para diminuir até caber, escolha “Conteúdo encolhe para caber” no tamanho.' : ''}</p>` : ''}
     ${t.type === 'timer' ? `<div class="row"><label class="f grow">Foco (min)<input data-foco inputmode="numeric" value="${esc(t.foco || 25)}"></label><label class="f grow">Pausa (min)<input data-pausa inputmode="numeric" value="${esc(t.pausa || 5)}"></label></div>
       ${(S.cfg.counters || []).length ? `<label class="f">Ao terminar um foco, somar 1 em<select data-tcnt><option value="">nenhum contador</option>${S.cfg.counters.map((c) => `<option value="${c.id}"${t.tcnt === c.id ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>` : ''}` : ''}
     ${t.type === 'mes' && p.kind === 'r' ? `<p class="lab">No período</p>${seg('pcal', t.pcal || 'mes', [['mes', 'Mês a mês (só os dias do período)'], ['todos', 'Todos os dias do período']])}` : ''}
-    ${t.type === 'mes' ? `<p class="lab">Ao tocar num dia</p>${seg('calclick', t.calClick || 'dia', [['dia', 'Abrir a página do dia'], ['mostrar', 'Mostrar o dia aqui (eventos e tarefas)']])}` : ''}
+    ${t.type === 'mes' || t.type === 'semana' ? `<p class="lab">Ao tocar num dia</p>${seg('calclick', t.calClick === 'dia' ? 'dia' : 'mostrar', [['mostrar', 'Abrir o resumo do dia'], ['dia', 'Ir direto para o dia']])}<p class="muted">O resumo mostra os eventos da agenda e as tarefas daquele dia, com o botão “Ir para o dia”.</p>` : ''}
     ${t.type === 'mes' ? `<p class="lab">Em cada dia</p>${seg('calshow', t.calShow || 'simbolos', [['simbolos', 'Símbolos'], ['texto', 'Texto das tarefas'], ['nada', 'Só o número']])}
       <p class="lab">Colorir os dias por</p><select data-calheat aria-label="Colorir dias"><option value="">nada</option><option value="humor"${t.calHeat === 'humor' ? ' selected' : ''}>humor</option>${S.cfg.habits.map((h) => `<option value="${h.id}"${t.calHeat === h.id ? ' selected' : ''}>hábito: ${esc(h.name)}</option>`).join('')}</select>` : ''}
     ${t.type === 'habitos' ? `<div class="row">${seg('hstreak', t.hstreak === false ? 0 : 1, [[1, 'Mostrar sequência'], [0, 'Sem sequência']])}</div>` : ''}
-    <p class="lab">Largura</p>${seg('w', t.w || 6, [[1, '1/6'], [2, '1/3'], [3, '1/2'], [4, '2/3'], [5, '5/6'], [6, 'Inteira']])}
-    ${t.fitW === 'encolhe' || t.h && t.ov === 'encolhe' ? `<p class="lab">Conteúdo encolhido fica</p>${seg('falign', t.fitAlign || 'topo', [['topo', 'No topo'], ['centro', 'Centralizado na altura']])}` : ''}
-    ${seg('fitw', t.fitW || 'quebra', [['quebra', 'Conteúdo se ajusta à largura'], ['encolhe', 'Conteúdo encolhe para caber'], ['rola', 'Rolar para o lado']])}
-    <p class="muted">No lápis, você também pode arrastar a borda direita e a de baixo da grade para mudar o tamanho e alinhar com as outras, e a alça ⠿ para mudar de lugar.</p>
-    <p class="lab">Altura</p>${seg('h', t.h || 0, [[0, 'Cresce com o conteúdo'], [2, 'P'], [3, 'M'], [5, 'G'], [8, 'GG']])}
-    ${t.h ? `<p class="lab">Quando o conteúdo passar da altura</p>${seg('ov', t.ov || 'rola', [['cresce', 'A grade cresce'], ['encolhe', 'Conteúdo encolhe para caber'], ['rola', 'Rolar dentro da grade'], ['ampliar', 'Tocar para ampliar']])}
-      <p class="muted">${{ cresce: 'O tamanho escolhido vira o mínimo; a página fica mais comprida se precisar.', rola: 'A grade mantém a proporção e você rola dentro dela.', encolhe: 'Tudo diminui junto até caber na grade, sem rolar.', ampliar: 'A grade mantém a proporção; um ícone discreto no canto abre ela inteira.' }[t.ov || 'rola']}</p>` : '<p class="muted">A grade vai crescendo e você rola a página.</p>'}
+    ${fitBox(t)}
     ${t.type === 'texto' || t.type === 'nota' ? `<p class="lab">Aparência do texto</p><div class="row">${seg('xs', t.xs || 'm', [['p', 'P'], ['m', 'M'], ['g', 'G'], ['gg', 'GG']])}${seg('xa', t.xa || 'esq', [['esq', 'Esquerda'], ['centro', 'Centro'], ['dir', 'Direita']])}</div>
       <div class="row">${seg('xf', t.xf || 'sans', [['sans', 'Normal'], ['serif', '<span class="serif">Serifada</span>']])}${t.type === 'texto' ? seg('xl', t.xl || '', [['', 'Liso'], ['pautado', 'Pautado'], ['pontilhado', 'Pontilhado'], ['quadriculado', 'Quadriculado']]) : ''}</div>` : ''}
     ${['lista', 'texto', 'nota'].includes(t.type) ? `<p class="lab">Texto</p><div class="row"><div class="seg"><button data-fmt="xb" aria-pressed="${!!t.xb}"><b>N</b></button><button data-fmt="xi" aria-pressed="${!!t.xi}"><i>I</i></button></div></div>${swatches('xc', t.xc)}` : ''}
@@ -1616,6 +1669,7 @@ function tileSheet(tid) {
       else if (d.ov) t.ov = d.ov;
       else if (d.fitw) t.fitW = d.fitw;
       else if (d.falign) t.fitAlign = d.falign;
+      else if (d.falignh) t.fitAlignH = d.falignh;
       else if (d.tsz) t.tsz = d.tsz;
       else if (d.tf) t.tf = d.tf;
       else if (d.ls) t.ls = d.ls;
@@ -1726,6 +1780,36 @@ function tileSheet(tid) {
   });
 }
 
+/** Tamanho e encaixe da grade, num bloco só. */
+const WIDGETS = ['habitos', 'humor', 'contador'];
+/** Só estes têm versão reduzida: hábitos "só o dia", humor "só o dia" e contadores. */
+const hasCompact = (t) => (t.type === 'habitos' && t.period === 'dia') || (t.type === 'humor' && t.mper === 'dia') || t.type === 'contador';
+const W_LABEL = { 1: '1/6', 2: '1/3', 3: '1/2', 4: '2/3', 5: '5/6', 6: 'a largura toda' };
+function fitBox(t) {
+  const fw = t.fitW || 'quebra', ov = t.ov || 'rola', va = t.fitAlign || 'topo', ha = t.fitAlignH || 'esq', h = t.h || 0;
+  const row = (l, html) => `<div class="fitrow"><span class="fitl">${l}</span>${html}</div>`;
+  const said = [
+    `Ocupa ${W_LABEL[t.w || 6]}${h ? ` e tem altura ${({ 2: 'P', 3: 'M', 5: 'G', 8: 'GG' })[h] || h + ' linhas'}` : ' e cresce para baixo conforme o conteúdo'}.`,
+    { quebra: 'Na largura, o conteúdo se espalha e se reorganiza para ocupar o espaço.', encolhe: 'Se for largo demais, tudo diminui junto até caber.', rola: 'Se for largo demais, dá para rolar para o lado.' }[fw],
+    h ? { cresce: 'Se passar da altura, a grade cresce.', encolhe: 'Se passar da altura, tudo diminui junto até caber.', rola: 'Se passar da altura, dá para rolar dentro dela.', ampliar: 'Se passar da altura, aparece um botão para abrir a grade inteira.' }[ov] : '',
+    hasCompact(t) ? { auto: 'Se faltar espaço, vira a versão reduzida (só o essencial, ex.: só os símbolos).', sim: 'Sempre na versão reduzida (só o essencial).', nao: 'Nunca usa a versão reduzida.' }[t.compact || 'auto'] : '',
+    va === 'centro' || ha === 'centro' ? `Conteúdo ${va === 'centro' && ha === 'centro' ? 'bem no meio' : va === 'centro' ? 'centralizado na altura' : 'centralizado na largura'}.` : '',
+  ].filter(Boolean).join(' ');
+  return `<div class="fitbox">
+    <p class="lab">Tamanho</p>
+    ${row('Largura', seg('w', t.w || 6, [[1, '1/6'], [2, '1/3'], [3, '1/2'], [4, '2/3'], [5, '5/6'], [6, 'Toda']]))}
+    ${row('Altura', seg('h', h, [[0, 'Auto'], [2, 'P'], [3, 'M'], [5, 'G'], [8, 'GG']]))}
+    <p class="lab">Se o conteúdo não couber</p>
+    ${row('Na largura', seg('fitw', fw, [['quebra', 'Espalhar'], ['encolhe', 'Diminuir'], ['rola', 'Rolar ↔']]))}
+    ${h ? row('Na altura', seg('ov', ov, [['cresce', 'Crescer'], ['encolhe', 'Diminuir'], ['rola', 'Rolar ↕'], ['ampliar', 'Abrir']])) : ''}
+    ${hasCompact(t) ? row('Versão reduzida', seg('compact', t.compact || 'auto', [['auto', 'Se faltar'], ['sim', 'Sempre'], ['nao', 'Nunca']])) : ''}
+    <p class="lab">Posição do conteúdo</p>
+    ${row('Na altura', seg('falign', va, [['topo', 'Em cima'], ['centro', 'No meio']]))}
+    ${row('Na largura', seg('falignh', ha, [['esq', 'À esquerda'], ['centro', 'No meio']]))}
+    <p class="fitsum">${said}</p>
+    <p class="muted">No lápis, arraste a borda direita, a de baixo ou o canto para mudar o tamanho e alinhar com as outras grades; a alça ⠿ muda a grade de lugar.</p>
+  </div>`;
+}
 /** Campo de filtro para uma propriedade. */
 function pfField(pr, v) {
   const name = esc(pr.name || 'Sem nome');
@@ -2005,10 +2089,20 @@ addEventListener('message', (e) => {
 addEventListener('message', (e) => {
   if (e.data?.type !== 'ponto-google') return;
   try { if (new URL(S.cfg.notion?.url || '').origin !== e.origin) return; } catch (err) { return; }
-  try { GC.receive(e.data); toast('Google Agenda conectado'); GC.calendars().then(() => render()).catch((err) => toast(err.message)); } catch (err) { toast('Google: ' + err.message); }
+  try { GC.receive(e.data); toast('Google Agenda conectado'); GC.calendars().then(() => render()).catch((err) => { toast(err.message); render(); }); } catch (err) { toast('Google: ' + err.message); render(); }
 });
+// Login do Google feito em outra janela/aba do mesmo app (ex.: app instalado abre o login no navegador):
+// quando a outra janela salva, esta pega o login também.
+function adoptGoogle(raw) {
+  try {
+    const g = JSON.parse(raw || 'null')?.gcal;
+    if (g?.refresh && g.refresh !== S.cfg.gcal?.refresh) { S.cfg.gcal = { ...(S.cfg.gcal || {}), ...g }; saveCfg(); toast('Google Agenda conectado'); GC.calendars().then(() => render()).catch((err) => { toast(err.message); render(); }); }
+  } catch (e) {}
+}
+addEventListener('storage', (e) => { if (e.key === 'ponto:cfg') adoptGoogle(e.newValue); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) adoptGoogle(localStorage.getItem('ponto:cfg')); });
 if (location.hash.startsWith('#google=')) {
-  try { const d = JSON.parse(decodeURIComponent(location.hash.slice(8))); GC.receive(d); setTimeout(() => { toast('Google Agenda conectado'); GC.calendars().then(() => render()).catch(() => {}); }, 300); } catch (e) {}
+  try { const d = JSON.parse(decodeURIComponent(location.hash.slice(8))); GC.receive(d); setTimeout(() => { toast('Google Agenda conectado'); GC.calendars().then(() => render()).catch((err) => { toast(err.message); render(); }); }, 300); } catch (e) { setTimeout(() => toast('Google: ' + e.message), 300); }
   history.replaceState(null, '', location.pathname + '#ajustes/agenda');
 }
 if (location.hash.startsWith('#notion=')) {
@@ -2508,9 +2602,16 @@ function tplPickSheet(p) {
     click(e) {
       const b = e.target.closest('[data-ap]'); if (!b) return;
       const [id, how] = b.dataset.ap.split('|');
-      const tiles = id.startsWith('base:') ? tplFor(id.slice(5), nowKey(id.slice(5))) : (S.cfg.modelos.find((x) => x.id === id)?.tiles || []);
+      const M = id.startsWith('base:') ? null : S.cfg.modelos.find((x) => x.id === id);
+      const tiles = M ? M.tiles || [] : tplFor(id.slice(5), nowKey(id.slice(5)));
       if (how === 'troca' && p.tiles.length && !confirm('Trocar as grades desta página pelas do modelo? O que está escrito nela será apagado.')) return;
-      p.tiles = how === 'troca' ? freshTiles(tiles) : [...p.tiles, ...freshTiles(tiles)];
+      // copia com ids novos e guarda a relação (para religar grades ligadas entre si)
+      const fresh = freshTiles(tiles), map = tiles.map((x, i) => [x.id, fresh[i].id]);
+      const M2 = M && { ...M, ids: (M.ids || []).map(([a, b2]) => [a, (map.find(([x]) => x === b2) || [])[1] || b2]) };
+      if (M2 && M.srcPage) for (const t of fresh) if (t.link && t.link.pg === M.srcPage) { const nt = map.find(([o]) => o === (new Map(M.ids || []).get(t.link.tile) || t.link.tile)); if (nt) t.link = { pg: p.id, tile: nt[1] }; }
+      if (M2) adaptTiles(fresh, M2, p);
+      if (p.virtual && how === 'troca') delete p.virtual;
+      p.tiles = how === 'troca' ? fresh : [...p.tiles, ...fresh];
       commit(p); closeSheet(); toast('Modelo aplicado'); render();
     },
   });
@@ -2532,7 +2633,9 @@ function tplNewSheet(p) {
       else if (d.mdc) { content = +d.mdc; redraw(); }
       else if ('mdsave' in d) {
         m.name = m.name.trim() || 'Modelo ' + ((S.cfg.modelos || []).length + 1);
+        const before = p.tiles.map((x) => x.id);
         m.tiles = freshTiles(p.tiles, !!content);
+        m.src = ctxDay(p); m.srcPage = p.id; m.ids = before.map((id, i) => [id, m.tiles[i].id]);
         (S.cfg.modelos ||= []).push(m); saveCfg(); closeSheet(); toast('Modelo salvo'); render();
       }
     },
@@ -2680,6 +2783,7 @@ async function settingsClick(b, d) {
   }
   if ('xlsx' in d) return exportSheet();
   if ('gcon' in d) { try { GC.connect(); } catch (err) { toast(err.message); } return; }
+  if ('gdiag' in d) { GDIAG = [{ ok: true, txt: 'Verificando…' }]; render(); GC.diagnose().then((r) => { GDIAG = r; render(); }).catch((err) => { GDIAG = [{ ok: false, txt: err.message }]; render(); }); return; }
   if ('greload' in d) { GC.calendars().then(() => render()).catch((err) => toast(err.message)); return; }
   if ('goff' in d) { if (confirm('Desconectar o Google Agenda deste app?')) { GC.disconnect(); render(); } return; }
   if (d.gcal) { const g = S.cfg.gcal; const i = (g.cals ||= []).indexOf(d.gcal); i >= 0 ? g.cals.splice(i, 1) : g.cals.push(d.gcal); saveCfg(); render(); return; }

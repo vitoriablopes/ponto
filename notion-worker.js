@@ -73,6 +73,9 @@ export default {
     // ---------- login do Google Agenda ----------
     // O app chama a API do Google Agenda direto; aqui só fica o segredo do login.
     const gcb = url.origin + '/google/callback';
+    if (url.pathname === '/google/check') {
+      return json({ ok: true, versao: 2, clientId: !!env.GOOGLE_CLIENT_ID, clientSecret: !!env.GOOGLE_CLIENT_SECRET, redirect: gcb, origensPermitidas: ALLOWED_ORIGINS, avisos: { vapid: !!(env.VAPID_PUBLIC && env.VAPID_PRIVATE), kv: !!env.PONTO_KV } });
+    }
     if (url.pathname === '/google/start') {
       if (!env.GOOGLE_CLIENT_ID) return new Response('Falta GOOGLE_CLIENT_ID no conector.', { status: 500 });
       const ret = url.searchParams.get('ret') || '';

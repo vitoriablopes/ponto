@@ -4,23 +4,36 @@ As duas coisas usam o mesmo conector (Cloudflare Worker) do Notion. Atualize o c
 
 ## Google Agenda
 
-1. Entre em https://console.cloud.google.com e escolha o projeto **atelier-cebcb** (o mesmo do Firebase).
-2. Em **APIs e serviços › Biblioteca**, procure **Google Calendar API** e clique em **Ativar**.
-3. Em **APIs e serviços › Tela de permissão OAuth**:
-   - Tipo: **Externo**. Nome do app: Ponto. E-mail de suporte: o seu.
-   - Em **Escopos**, adicione `https://www.googleapis.com/auth/calendar`.
-   - Em **Status de publicação**, clique em **Publicar app** ("Em produção"). Sem isso, o Google desconecta a agenda a cada 7 dias. Como o app não passou pela verificação do Google, no login aparece "O Google não verificou este app": toque em **Avançado › Acessar Ponto**. Para uso pessoal, isso é normal.
-4. Em **APIs e serviços › Credenciais › Criar credenciais › ID do cliente OAuth**:
-   - Tipo: **Aplicativo da Web**.
-   - **URIs de redirecionamento autorizados**: `https://SEU-WORKER.workers.dev/google/callback`
-   - Copie o **ID do cliente** e a **Chave secreta do cliente**.
-5. No Cloudflare, no seu Worker, em **Settings › Variables and Secrets**, adicione:
-   - `GOOGLE_CLIENT_ID` = o ID do cliente
-   - `GOOGLE_CLIENT_SECRET` = a chave secreta (como **Secret**)
-6. No Ponto: **Ajustes › Google Agenda › Conectar** e escolha quais agendas aparecem.
-7. Num calendário do mês, abra o ⋯ (no lápis) e, em **Ao tocar num dia**, escolha **Mostrar o dia aqui**. Ao tocar num dia, você vê os eventos e as tarefas daquele dia, cria e edita eventos (título, horário ou dia todo, agenda, cor, local, descrição, lembrete e repetição) e tem o botão **Ir para o dia**.
-8. Para mandar uma tarefa para a agenda, abra a tarefa e toque em **Enviar para o Google Agenda…**.
-9. Para um tipo de tarefa não aparecer nos calendários, vá em **Ajustes › Símbolos** e marque **não mostrar nos calendários** nele.
+**O que são os "secrets":** quando você cadastra o Ponto no Google, ele te dá duas coisas: o **ID do cliente** (funciona como o "nome de usuário" do app no Google) e a **chave secreta do cliente** (a "senha" do app). Elas ficam guardadas no conector (Cloudflare), e não no site, porque o site é público e qualquer pessoa poderia ver a senha.
+
+1. Entre em https://console.cloud.google.com e escolha o projeto **atelier-cebcb** no seletor do topo (é o mesmo do Firebase).
+2. Menu ☰ › **APIs e serviços › Biblioteca**. Procure **Google Calendar API** e clique em **Ativar**.
+3. Menu ☰ › **Google Auth Platform** (em português pode aparecer como "Plataforma de autenticação do Google"). Se aparecer "ainda não configurado", clique em **Começar** e preencha o nome do app (Ponto) e o seu e-mail. Em Público, escolha **Externo**.
+   - **Público (Audience):** clique em **Publicar app** para ficar "Em produção". Se o app ficar em "Teste", o Google desconecta a agenda a cada 7 dias. No login vai aparecer "O Google não verificou este app": toque em **Avançado › Acessar Ponto (não seguro)**. Para uso pessoal, isso é normal.
+   - **Acesso a dados (Data Access):** em **Adicionar ou remover escopos**, adicione `https://www.googleapis.com/auth/calendar` e salve.
+4. Em **Google Auth Platform › Clientes (Clients)**, clique em **Criar cliente**:
+   - Tipo: **Aplicativo da Web**. Nome: Ponto.
+   - **URIs de redirecionamento autorizados › Adicionar URI**: `https://SEU-WORKER.workers.dev/google/callback`. Use o mesmo endereço do conector que está em Ajustes › Notion; o botão "Verificar conexão" do Ponto mostra esse endereço pronto para copiar.
+   - Clique em **Criar**. Aparecem o **ID do cliente** e a **Chave secreta do cliente**. Copie os dois. A chave só aparece inteira nessa hora; se perder, dá para criar outra no mesmo lugar.
+5. No Cloudflare: **Workers & Pages** › seu Worker › **Settings › Variables and Secrets › + Add**:
+   - Tipo **Secret**, nome `GOOGLE_CLIENT_ID`, valor: o ID do cliente.
+   - Tipo **Secret**, nome `GOOGLE_CLIENT_SECRET`, valor: a chave secreta.
+   - Clique em **Deploy** para salvar.
+6. Em **Edit code**, troque o código pelo `notion-worker.js` desta versão e clique em **Deploy**.
+7. No Ponto: **Ajustes › Google Agenda › Verificar conexão** (tudo deve ficar ✓, menos o login) e depois **Conectar Google Agenda**. Escolha quais agendas aparecem.
+8. Num calendário do mês, abra o ⋯ (no lápis) e, em **Ao tocar num dia**, escolha **Mostrar o dia aqui**. Ao tocar num dia, você vê os eventos e as tarefas daquele dia, cria e edita eventos e tem o botão **Ir para o dia**.
+9. Para mandar uma tarefa para a agenda, abra a tarefa e toque em **Enviar para o Google Agenda…**.
+10. Para um tipo de tarefa não aparecer nos calendários, vá em **Ajustes › Símbolos** e marque **não mostrar nos calendários** nele.
+
+### Se não funcionar
+Em **Ajustes › Google Agenda**, toque em **Verificar conexão**. O app confere, passo a passo:
+- se o conector está com o código novo;
+- se as variáveis do Google estão no Worker;
+- se o endereço do app é permitido;
+- se o login é válido;
+- se a Google Calendar API está ativada.
+
+Ele também mostra o endereço exato de redirecionamento para colar no Google Cloud.
 
 ## Notificações 3x ao dia
 
