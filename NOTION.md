@@ -37,6 +37,14 @@ A conexão fica salva na sua conta, então vale para todos os aparelhos. Para da
 
 ## Propriedades casadas
 Em cada banco › "Regras, templates e fórmulas" › **Propriedades casadas**: ligue um campo do Ponto (prazo, notas, símbolo, feito, concluída em, criada em, folha, dia, ou uma propriedade sua) a uma coluna do Notion. Mudou aqui, muda lá; ao trazer, vem de lá para cá. Dá para escolher só "ao enviar" ou só "ao trazer".
+- A coluna precisa ser do mesmo tipo (prazo ↔ data, feito ↔ caixinha/status, símbolo ↔ seleção/status/relação…). Colunas de outro tipo aparecem marcadas "não combina" e não são enviadas (antes isso podia dar erro e travar o envio).
+- Se não existir uma coluna do tipo certo, o botão "Criar coluna … no Notion" cria.
+- Feito ↔ status usa as opções que já existem no seu status (ex.: "Concluída" / "Não iniciada").
+- Nos detalhes de uma tarefa, "No Notion" mostra os valores que vieram de lá da última vez que você trouxe.
+
+## Regras
+"Se no Ponto [campo] [condição] [valor] → no Notion [coluna] = [valor]". Condições: é, não é, contém, está vazio, está preenchido; para datas: tem data, é hoje, está atrasada, é nesta semana, antes de, depois de; para números: =, ≠, >, <.
+Colunas de seleção, status, caixinha e relação mostram a lista de opções (na relação, as páginas do banco ligado). Também dá para usar uma fórmula: o Notion recebe o resultado no tipo da coluna; numa relação, o resultado é o nome da página (ex.: `{prop:Matéria}`).
 
 ## Regras de mão dupla
 Em **Ajustes › Notion › Regras**, cada regra liga uma coisa do Ponto a uma propriedade do Notion:
@@ -77,3 +85,7 @@ As condições do lado do Ponto podem ser: sempre, símbolo, feito, caderno, fol
 - **Esta semana**: da segunda-feira passada (ou hoje, se for segunda) até o domingo que vem. No domingo, vem a semana que está acabando e a próxima.
 - **Período**: escolha "De" e "Até".
 - Vem tudo que tem **Data** ou **Prazo** no período. Cada tarefa entra na página do dia dela; as que já estão aqui são atualizadas.
+
+## Ligações rápidas e colunas que não dá para ligar
+- Em Ajustes › Notion › banco › Propriedades casadas, "Ligar rápido" liga Concluída (símbolo marcado) a uma caixinha, e Data, Concluída em, Criada em e Notas às colunas do mesmo tipo.
+- Colunas de fórmula, rollup, criado/editado em, ID único e botão são calculadas pelo próprio Notion. Elas aparecem na lista marcadas como "não dá para ligar" e o Ponto nunca tenta escrever nelas.

@@ -28,10 +28,16 @@ O login usa o mesmo projeto do Firebase do Atelier e da Oficina (`js/config.js`)
 - **Reordenar**: segure uma tarefa por meio segundo e arraste.
 - **Barra de baixo**: Ajustes › Barra de baixo escolhe quais páginas (casa, dia, semana, mês, ano, cadernos, folhas, ajustes) aparecem, em que ordem, e se cada uma é texto ou ícone.
 - **Símbolos**: 57 formas, ou qualquer letra/emoji.
-- **Tarefas**: toque no símbolo para concluir; toque no texto para ver detalhes (prazo, concluída em, criada em, notas, suas propriedades, levar para amanhã).
+- **Tarefas**: toque no símbolo para concluir; toque no texto para ver detalhes (data, concluída em, criada em, notas, suas propriedades, levar para amanhã).
 - **Atalhos**: em Ajustes › Símbolos, cada símbolo tem um atalho. Numa lista, escreva `/fac` + espaço e o próximo item já entra com aquele símbolo.
 - **Modelos**: Ajustes › Modelos (ou lápis › "Usar como modelo") define como nasce cada dia, semana, mês e ano, daquele período em diante.
 - **Capas**: dentro de um caderno, toque na capa.
+- **Mover e redimensionar** (lápis): arraste a alça ⠿ no topo da grade para mudar de lugar; arraste a borda direita, a de baixo ou o canto para mudar largura (1/6 a inteira) e altura. As grades que ficam alinhadas com a que você está mexendo ganham uma linha vermelha.
+- **Caber na grade**: no ⋯ da grade, escolha separadamente para a largura (conteúdo se ajusta, encolhe para caber ou rola para o lado) e para a altura (grade cresce, conteúdo encolhe, rola ou toca para ampliar).
+- **Filtro por propriedade**: no ⋯ de uma lista, Filtro e ordem › Propriedades. O que você adiciona numa lista filtrada já entra com o símbolo, a data e as propriedades do filtro. "Propriedades ao lado da tarefa" mostra os valores na lista.
+- **Relação do Notion**: crie uma propriedade do tipo "Relação do Notion" (ou case uma propriedade com uma coluna de relação) e, na tarefa, toque em "escolher" para ver e buscar as páginas.
+- **Rotinas**: Ajustes › Rotinas. Tarefas fixas que entram sozinhas na lista do dia nos dias da semana escolhidos, de hoje em diante. No ⋯ de qualquer lista: "Pôr uma rotina agora" e em qual lista do dia as rotinas entram.
+- **Vários modelos**: Ajustes › Modelos › Outros modelos. Cada um tem regra de quando usar (dias da semana, dia do mês, 1ª segunda do mês, primeira/última semana do mês, meses); vale o de cima. No lápis de qualquer página: "Aplicar modelo…" (trocar ou juntar no fim) e "Salvar como modelo…".
 - **Deslize** para os lados para mudar de dia/semana/mês. No computador, as setas do teclado fazem o mesmo.
 
 ## Rapidez

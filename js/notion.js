@@ -18,7 +18,6 @@ const norm = (s) => String(s ?? '').trim().toLowerCase();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let queue = lsGet('nq', []);
-let running = false;
 export const N = { error: '', get pending() { return queue.length; } };
 const cfg = () => (S.cfg.notion ||= { url: '', key: '', auto: true, dbs: [], def: '' });
 
@@ -53,7 +52,7 @@ async function call(method, path, body, retry = true) {
   let j = {};
   try { j = await r.json(); } catch (e) {}
   if (r.status === 401 && retry && cfg().refresh) { await refreshToken(); return call(method, path, body, false); }
-  if (!r.ok) throw new Error(j.message || 'Erro ' + r.status);
+  if (!r.ok) throw Object.assign(new Error(j.message || 'Erro ' + r.status), { status: r.status, retryAfter: +(r.headers.get('retry-after') || 0) });
   return j;
 }
 async function refreshToken() {
@@ -113,20 +112,25 @@ async function ds(c) {
 }
 
 // ---------------- Fila ----------------
+// Envia até 3 tarefas ao mesmo tempo. Uma tarefa que dá erro vai para o fim da fila e tenta de novo
+// (até 5 vezes) sem travar as outras. Itens criados antes da conta carregar ficam na fila e saem
+// assim que a conexão estiver pronta.
 const saveQ = () => { lsSet('nq', queue); emit(); };
+N.failed = lsGet('nqfail', []);
 /** force: envia mesmo se o envio automático estiver desligado (no geral ou nesse banco). */
 export function queueItem(pageId, tileId, itemId, force = false) {
-  if (!ready()) return;
+  const t = S.pages[pageId]?.tiles?.find((x) => x.id === tileId);
   if (!force) {
+    if (!t?.ndb || t.ndb === 'none') return; // grade só no app
     if (cfg().auto === false) return;
-    const t = S.pages[pageId]?.tiles?.find((x) => x.id === tileId), c = connFor(t);
-    if (!c || c.auto === false) return;
+    const c = connById(t.ndb);
+    if (c && c.auto === false) return;
   }
   queue = queue.filter((j) => !(j.k === 'up' && j.item === itemId));
   queue.push({ k: 'up', pg: pageId, tile: tileId, item: itemId });
   saveQ(); kick();
 }
-export function queueArchive(nid) { if (!nid || !linked()) return; queue.push({ k: 'arch', nid }); saveQ(); kick(); }
+export function queueArchive(nid) { if (!nid) return; queue.push({ k: 'arch', nid }); saveQ(); kick(); }
 export function queueSchema(connId) {
   if (!ready()) return;
   const ids = connId ? [connId] : conns().map((c) => c.id);
@@ -135,18 +139,46 @@ export function queueSchema(connId) {
   saveQ(); kick();
 }
 let kickT = null;
-export function kick(ms = 1200) { clearTimeout(kickT); kickT = setTimeout(run, ms); }
-async function run() {
-  if (running || !ready() || !navigator.onLine) return;
-  running = true;
-  while (queue.length) {
-    try { await doJob(queue[0]); queue.shift(); N.error = ''; saveQ(); }
-    catch (e) { console.warn(e); N.error = e.message; emit(); running = false; setTimeout(run, 30000); return; }
-    await sleep(350);
+export function kick(ms = 150) { clearTimeout(kickT); kickT = setTimeout(run, ms); }
+let pauseUntil = 0;
+const busyIds = new Set();
+const jobKey = (j) => (j.k === 'up' ? 'up:' + j.item : j.k === 'arch' ? 'arch:' + j.nid : 'schema:' + j.conn);
+async function worker() {
+  while (true) {
+    if (Date.now() < pauseUntil) { await sleep(pauseUntil - Date.now()); continue; }
+    // colunas primeiro; depois a próxima tarefa livre
+    const j = queue.find((x) => x.k === 'schema' && !busyIds.has(jobKey(x))) || queue.find((x) => !busyIds.has(jobKey(x)) && !(x.k !== 'schema' && queue.some((y) => y.k === 'schema')));
+    if (!j) return;
+    const key = jobKey(j);
+    busyIds.add(key);
+    try {
+      await doJob(j);
+      queue = queue.filter((x) => x !== j); N.error = '';
+    } catch (e) {
+      console.warn(e);
+      j.tries = (j.tries || 0) + 1;
+      if (e.status === 429 || e.status >= 500 || e.message === 'Failed to fetch') pauseUntil = Date.now() + (e.retryAfter ? e.retryAfter * 1000 : 4000 * j.tries);
+      queue = queue.filter((x) => x !== j);
+      if (j.tries >= 5 || (e.status >= 400 && e.status < 500 && e.status !== 429 && e.status !== 401 && j.tries >= 2)) {
+        const f = j.k === 'up' ? findItem(j.pg, j.tile, j.item) : null;
+        N.failed = [{ at: Date.now(), msg: e.message, text: f?.it.text || '', job: j }, ...N.failed].slice(0, 20);
+        lsSet('nqfail', N.failed);
+      } else queue.push(j); // tenta de novo depois das outras
+      N.error = e.message;
+    } finally { busyIds.delete(key); saveQ(); }
   }
-  running = false;
 }
-addEventListener('online', () => kick(500));
+let running = 0;
+async function run() {
+  if (running || !ready() || !navigator.onLine || !queue.length) return;
+  running = 1;
+  try { await Promise.all([worker(), worker(), worker()]); } finally { running = 0; }
+  if (queue.length) kick(Math.max(500, pauseUntil - Date.now()));
+}
+export function retryFailed() { for (const f of N.failed) queue.push({ ...f.job, tries: 0 }); N.failed = []; lsSet('nqfail', []); saveQ(); kick(); }
+export function clearFailed() { N.failed = []; lsSet('nqfail', []); emit(); }
+addEventListener('online', () => kick(300));
+document.addEventListener('visibilitychange', () => { if (!document.hidden) kick(100); });
 
 function findItem(pg, tileId, itemId) {
   const p = S.pages[pg];
@@ -178,9 +210,12 @@ const ymdOf = (x) => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, 
 const addD = (s, n) => { const [y, m, d] = s.slice(0, 10).split('-').map(Number); return ymdOf(new Date(y, m - 1, d + n, 12)); };
 export const FIELDS = [
   ['texto', 'Texto da tarefa'], ['simbolo', 'Nome do símbolo'], ['feito', '"sim" ou "não"'], ['data', 'Dia da página (aaaa-mm-dd)'],
-  ['prazo', 'Prazo'], ['criada', 'Criada em'], ['concluida', 'Concluída em'], ['notas', 'Notas'], ['folha', 'Folha ou página'],
+  ['prazo', 'Data da tarefa'], ['criada', 'Criada em'], ['concluida', 'Concluída em'], ['notas', 'Notas'], ['folha', 'Folha ou página'],
   ['caderno', 'Caderno'], ['grade', 'Título da grade'], ['hoje', 'Data de hoje'],
 ];
+/** Propriedades do Ponto pelo nome (para {prop:Prazo}, como no Notion). */
+export const PROPS_PONTO = [['Texto', 'texto', 'texto'], ['Símbolo', 'simbolo', 'texto'], ['Concluída', 'feito', 'sim/não'], ['Data', 'prazo', 'data'], ['Concluída em', 'concluida', 'data'], ['Criada em', 'criada', 'data'], ['Dia', 'data', 'data'], ['Notas', 'notas', 'texto'], ['Folha', 'folha', 'texto'], ['Caderno', 'caderno', 'texto'], ['Grade', 'grade', 'texto'], ['Hoje', 'hoje', 'data']];
+const BUILTIN = { prazo: 'prazo', feito: 'feito', ...Object.fromEntries(PROPS_PONTO.map(([l, f]) => [l.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''), f])) };
 export const FORMATS = [['maiusculas', 'TUDO MAIÚSCULO'], ['minusculas', 'tudo minúsculo'], ['inicial', 'Primeira maiúscula'], ['dd/mm', 'data 30/11'], ['dd/mm/aaaa', 'data 30/11/2026'], ['semana', 'dia da semana'], ['mes', 'nome do mês']];
 const MESES_ = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 const DIAS_ = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
@@ -188,7 +223,11 @@ function fieldVal(name, arg, it, p, t) {
   const book = p && S.cfg.books.find((b) => b.sheets.includes(p.id));
   const cat = S.cfg.cats.find((c) => c.id === it.cat);
   const k = norm(name);
-  if (k === 'prop') { const pr = S.cfg.props.find((x) => norm(x.name) === norm(arg)); let v = pr ? it.props?.[pr.id] ?? '' : ''; if (v === true) v = 'sim'; if (v === false) v = 'não'; return v; }
+  if (k === 'prop') {
+    const pr = S.cfg.props.find((x) => norm(x.name) === norm(arg));
+    if (!pr) { const b = BUILTIN[strip(arg)]; if (b) return fieldVal(b, '', it, p, t); }
+    let v = pr ? it.props?.[pr.id] ?? '' : ''; if (v === true) v = 'sim'; if (v === false) v = 'não'; return v;
+  }
   if (k === 'notion') return it.np?.[Object.keys(it.np || {}).find((x) => norm(x) === norm(arg))] ?? '';
   return {
     texto: it.text, simbolo: cat?.name || '', feito: it.done ? 'sim' : 'não', data: p?.kind === 'd' ? p.key : '', prazo: it.due || '',
@@ -256,18 +295,22 @@ export function formulaProblems(str) {
 }
 
 const SAME = { data: ['date'], numero: ['number'], check: ['checkbox'], opcao: ['select', 'status'], texto: ['rich_text', 'url', 'email', 'phone_number'] };
-function valueFor(type, v) {
+const strip = (x) => norm(x).normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+/** Opção existente que combina com o valor (sem acento/maiúscula). */
+const optOf = (info, v) => (info?.opts || []).find((o) => strip(o) === strip(v));
+function valueFor(type, v, info) {
   switch (type) {
-    case 'select': return { select: sel(v) };
-    case 'status': return v ? { status: { name: String(v) } } : null;
-    case 'multi_select': return { multi_select: String(v || '').split(',').map((x) => x.trim()).filter(Boolean).map((x) => sel(x)) };
+    case 'select': return { select: sel(optOf(info, v) || v) };
+    case 'status': { const o = optOf(info, v); return o ? { status: { name: o } } : null; } // status só aceita opções que já existem
+    case 'relation': return { __rel: v };
+    case 'multi_select': return { multi_select: String(v || '').split(',').map((x) => x.trim()).filter(Boolean).map((x) => sel(optOf(info, x) || x)) };
     case 'checkbox': return { checkbox: truthy(v) };
     case 'number': return { number: v === '' || v == null || isNaN(+v) ? null : +v };
-    case 'date': return { date: dt(v) };
+    case 'date': { const m = String(v || '').match(/^(\d{4}-\d{2}-\d{2})(T[\d:.]+(Z|[+-]\d{2}:?\d{2})?)?/); return { date: m ? { start: m[0] } : null }; }
     case 'url': return { url: v || null };
     case 'email': return { email: v || null };
     case 'phone_number': return { phone_number: v || null };
-    case 'title': case 'people': case 'relation': case 'formula': case 'rollup': case 'files': case 'created_time': case 'last_edited_time': case 'unique_id': return null;
+    case 'title': case 'people': case 'formula': case 'rollup': case 'files': case 'created_time': case 'last_edited_time': case 'unique_id': return null;
     default: return { rich_text: rt(v) };
   }
 }
@@ -304,35 +347,61 @@ function props(it, p, t, c) {
   // propriedades casadas (Ponto → Notion)
   for (const mp of c.map || []) {
     if (!mp.prop || mp.dir === 'in' || mp.prop === titleProp) continue;
-    const type = c.schema?.[mp.prop] || 'rich_text';
-    const v = valueFor(type, mapOut(mp.f, it, p, type));
+    const type = c.schema?.[mp.prop] || 'rich_text', info = c.info?.[mp.prop];
+    if (c.schema && !compatible(mp.f, type)) continue; // tipos que não combinam: não envia (evita erro)
+    const v = valueFor(type, mapOut(mp.f, it, p, type, info), info);
     if (v) o[mp.prop] = v;
   }
   // regras "→ ao enviar"
   for (const r of rules(c)) {
     if (r.dir === 'in' || !r.prop || r.prop === titleProp || !appMatch(it, r, p, t)) continue;
-    const type = c.schema?.[r.prop] || 'rich_text';
+    const type = c.schema?.[r.prop] || 'rich_text', info = c.info?.[r.prop];
     const val = formula(r.val, it, p, t);
-    if (type === 'multi_select' && o[r.prop]?.multi_select) { o[r.prop].multi_select.push(...valueFor(type, val).multi_select); continue; }
-    const v = valueFor(type, val);
+    if (type === 'multi_select' && o[r.prop]?.multi_select) { o[r.prop].multi_select.push(...valueFor(type, val, info).multi_select); continue; }
+    if (type === 'relation' && o[r.prop]?.__rel) { o[r.prop].__rel += ',' + val; continue; }
+    const v = valueFor(type, val, info);
     if (v) o[r.prop] = v;
   }
   return o;
 }
 
 // ---------------- Propriedades casadas ----------------
-export const MAP_FIELDS = () => [['due', 'Prazo'], ['notes', 'Notas'], ['cat', 'Símbolo'], ['done', 'Feito'], ['doneAt', 'Concluída em'], ['created', 'Criada em'], ['source', 'Folha / página'], ['day', 'Dia da página'],
+export const MAP_FIELDS = () => [['done', 'Concluída (símbolo marcado)'], ['due', 'Data'], ['notes', 'Notas'], ['cat', 'Símbolo'], ['doneAt', 'Concluída em'], ['created', 'Criada em'], ['source', 'Folha / página'], ['day', 'Dia da página'],
   ...S.cfg.props.map((pr) => ['p:' + pr.id, pr.name || 'Sem nome'])];
-function mapOut(f, it, p, type) {
+/** Tipos de coluna do Notion que combinam com cada campo do Ponto. */
+export function compatTypes(f) {
+  if (['due', 'doneAt', 'created', 'day'].includes(f)) return ['date'];
+  if (f === 'notes' || f === 'source') return ['rich_text', 'url'];
+  if (f === 'cat') return ['select', 'status', 'multi_select', 'rich_text', 'relation'];
+  if (f === 'done') return ['checkbox', 'status', 'select'];
+  if (f?.startsWith('p:')) {
+    const pr = S.cfg.props.find((x) => x.id === f.slice(2));
+    return { data: ['date'], numero: ['number'], check: ['checkbox'], relacao: ['relation'], opcao: ['select', 'status', 'multi_select', 'rich_text', 'relation'] }[pr?.type] || ['rich_text', 'url', 'email', 'phone_number', 'select', 'multi_select', 'relation'];
+  }
+  return [];
+}
+export const compatible = (f, type) => compatTypes(f).includes(type);
+/** Tipo que a coluna criada pelo Ponto deve ter. */
+export const bestType = (f) => compatTypes(f)[0] || 'rich_text';
+function mapOut(f, it, p, type, info) {
+  if (f === 'done' && (type === 'status' || type === 'select')) {
+    const opts = info?.opts || [];
+    const yes = opts.find((o) => /conclu|feit|done|complet|pronto/i.test(o)), no = opts.find((o) => /n[aã]o|to ?do|a fazer|pendente|not started|iniciar/i.test(o));
+    return it.done ? yes || 'Concluído' : no || opts[0] || 'Não iniciado';
+  }
   if (f === 'due') return it.due || '';
   if (f === 'notes') return it.notes || '';
   if (f === 'cat') return S.cfg.cats.find((x) => x.id === it.cat)?.name || '';
-  if (f === 'done') return type === 'status' ? (it.done ? 'Concluído' : 'Não iniciado') : it.done ? 'sim' : 'não';
+  if (f === 'done') return it.done ? 'sim' : 'não';
   if (f === 'doneAt') return it.doneAt || '';
   if (f === 'created') return it.created || '';
   if (f === 'source') return sourceName(p);
   if (f === 'day') return p.kind === 'd' ? p.key : '';
-  if (f?.startsWith('p:')) { const pr = S.cfg.props.find((x) => x.id === f.slice(2)), v = it.props?.[f.slice(2)]; return pr?.type === 'check' ? (v ? 'sim' : 'não') : v ?? ''; }
+  if (f?.startsWith('p:')) {
+    const pid = f.slice(2), pr = S.cfg.props.find((x) => x.id === pid), v = it.props?.[pid];
+    if (type === 'relation' && it.relIds?.[pid]?.length) return it.relIds[pid].join(',');
+    return pr?.type === 'check' ? (v ? 'sim' : 'não') : v ?? '';
+  }
   return '';
 }
 function mapIn(f, v, it) {
@@ -343,14 +412,55 @@ function mapIn(f, v, it) {
   else if (f === 'done') { it.done = v?.type === 'checkbox' ? !!v.checkbox : /conclu|feit|done|complet/i.test(first); if (!it.done) it.doneAt = ''; }
   else if (f === 'doneAt') it.doneAt = first.slice(0, 10);
   else if (f === 'created') it.created = first.slice(0, 10);
-  else if (f?.startsWith('p:')) { const pr = S.cfg.props.find((x) => x.id === f.slice(2)); (it.props ||= {})[f.slice(2)] = pr?.type === 'check' ? (v?.type === 'checkbox' ? !!v.checkbox : truthy(first)) : pr?.type === 'data' ? first.slice(0, 10) : first; }
+  else if (f?.startsWith('p:')) {
+    const pid = f.slice(2), pr = S.cfg.props.find((x) => x.id === pid);
+    if (v?.type === 'relation') { const ids = (v.relation || []).map((x) => x.id); (it.relIds ||= {})[pid] = ids; (it.props ||= {})[pid] = vals.join(', '); return; }
+    (it.props ||= {})[pid] = pr?.type === 'check' ? (v?.type === 'checkbox' ? !!v.checkbox : truthy(first)) : pr?.type === 'data' ? first.slice(0, 10) : first;
+  }
 }
 
 // ---------------- Regras ----------------
 /** {id, dir: both|out|in, f: sempre|cat|done|caderno|folha|grade|p:<id>, av, prop, val, tpl} */
 export const rules = (c) => (c?.rules || []).map((r) => (r.f ? r : { ...r, f: 'cat', av: r.cat, dir: r.dir || 'both' }));
+/** Valor de um campo do Ponto para as condições. */
+export function condValue(it, f, p, t) {
+  if (f === 'cat') return it.cat;
+  if (f === 'done') return it.done ? 'sim' : 'não';
+  if (f === 'due') return it.due || '';
+  if (f === 'doneAt') return it.doneAt || '';
+  if (f === 'text') return it.text || '';
+  if (f === 'notes') return it.notes || '';
+  if (f === 'caderno') { const b = p && S.cfg.books.find((x) => x.sheets.includes(p.id)); return b?.name || ''; }
+  if (f === 'folha') return p?.kind === 'p' ? p.title || '' : { d: 'dia', w: 'semana', m: 'mês', y: 'ano' }[p?.kind] || '';
+  if (f === 'grade') return t?.title || '';
+  if (f?.startsWith('p:')) { const v = it.props?.[f.slice(2)]; return v === true ? 'sim' : v === false ? 'não' : v ?? ''; }
+  return '';
+}
+export const condType = (f) => {
+  if (['due', 'doneAt'].includes(f)) return 'data';
+  if (f === 'done') return 'check';
+  if (f === 'cat') return 'cat';
+  if (f?.startsWith('p:')) return S.cfg.props.find((x) => x.id === f.slice(2))?.type || 'texto';
+  return 'texto';
+};
+const todayStr = () => ymdOf(new Date());
 function appMatch(it, r, p, t) {
   if (r.f === 'sempre') return true;
+  if (r.op && r.op !== '=') {
+    const v = String(condValue(it, r.f, p, t) ?? ''), a = String(r.av ?? '');
+    const num = (x) => (x === '' || isNaN(+x) ? null : +x);
+    switch (r.op) {
+      case '!=': return r.f === 'cat' ? v !== a : strip(v) !== strip(a);
+      case 'contem': return strip(v).includes(strip(a));
+      case 'vazio': return !v.trim() || (condType(r.f) === 'check' && v === 'não');
+      case 'preenchido': return !!v.trim() && !(condType(r.f) === 'check' && v === 'não');
+      case '<': return num(v) != null && num(a) != null ? num(v) < num(a) : !!v && v < formula(a, it, p, t);
+      case '>': return num(v) != null && num(a) != null ? num(v) > num(a) : !!v && v > formula(a, it, p, t);
+      case 'hoje': return v.slice(0, 10) === todayStr();
+      case 'atrasado': return !!v && v.slice(0, 10) < todayStr() && !it.done;
+      case 'semana': { const d = new Date(); const ws = ymdOf(new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7))); const we = addD(ws, 6); return !!v && v >= ws && v <= we; }
+    }
+  }
   if (r.f === 'cat') return it.cat === r.av;
   if (r.f === 'done') return !!it.done === truthy(r.av);
   if (r.f === 'caderno') { const b = p && S.cfg.books.find((x) => x.sheets.includes(p.id)); return norm(b?.name) === norm(r.av); }
@@ -360,7 +470,7 @@ function appMatch(it, r, p, t) {
     const pr = S.cfg.props.find((x) => x.id === r.f.slice(2)), v = it.props?.[r.f.slice(2)];
     return pr?.type === 'check' ? !!v === truthy(r.av) : norm(v) === norm(r.av);
   }
-  return false;
+  return strip(String(condValue(it, r.f, p, t) ?? '')) === strip(r.av);
 }
 function applyIn(it, r) {
   if (r.f === 'cat') { if (S.cfg.cats.some((c) => c.id === r.av)) it.cat = r.av; }
@@ -371,6 +481,49 @@ function templateFor(it, p, t, c) {
   const pick = (v) => (v === 'default' ? { type: 'default' } : v ? { type: 'template_id', template_id: v } : null);
   for (const r of rules(c)) if (r.dir !== 'in' && r.tpl && appMatch(it, r, p, t)) return pick(r.tpl);
   return pick(c.tplDefault || '');
+}
+
+// ---------------- Relações ----------------
+const RELC = {}; // data source relacionado → [{id, title}]
+export const relCached = (c, prop) => RELC[c.info?.[prop]?.rel] || null;
+const REL_TITLE = {}; // id da página → título
+export const relTitle = (id) => REL_TITLE[String(id).replace(/-/g, '')] || '';
+/** Páginas do banco ligado a uma coluna de relação (para escolher na lista e para casar por título). */
+export async function relPages(c, prop, force = false) {
+  const rel = c.info?.[prop]?.rel;
+  if (!rel) return [];
+  if (RELC[rel] && !force) return RELC[rel];
+  let dsid = rel;
+  const out = [];
+  let cursor;
+  try {
+    do {
+      const r = await call('POST', `/v1/data_sources/${dsid}/query`, { page_size: 100, ...(cursor ? { start_cursor: cursor } : {}) });
+      for (const x of r.results || []) { const title = titleOf(x.properties || {}) || 'Sem título'; out.push({ id: x.id, title }); REL_TITLE[x.id.replace(/-/g, '')] = title; }
+      cursor = r.has_more && out.length < 1000 ? r.next_cursor : null;
+    } while (cursor);
+  } catch (e) {
+    if (c.info[prop].relDb && dsid === rel) { const db = await call('GET', '/v1/databases/' + c.info[prop].relDb); dsid = db.data_sources?.[0]?.id; if (dsid) { c.info[prop].rel = dsid; return relPages(c, prop, true); } }
+    throw e;
+  }
+  RELC[rel] = out;
+  return out;
+}
+const isId = (x) => /^[0-9a-f]{32}$/i.test(String(x).replace(/-/g, '').trim());
+async function resolveRelations(o, c) {
+  for (const [k, v] of Object.entries(o)) {
+    if (!v || v.__rel === undefined) continue;
+    const parts = String(v.__rel || '').split(',').map((x) => x.trim()).filter(Boolean);
+    const ids = [];
+    for (const x of parts) {
+      if (isId(x)) { ids.push(x); continue; }
+      const pages = await relPages(c, k);
+      const hit = pages.find((pg) => strip(pg.title) === strip(x));
+      if (hit) ids.push(hit.id);
+    }
+    o[k] = { relation: [...new Set(ids)].map((id) => ({ id })) };
+  }
+  return o;
 }
 
 // ---------------- Colunas e templates ----------------
@@ -396,6 +549,11 @@ export async function loadSchema(c, addMissing = true) {
     }
   }
   c.schema = have;
+  c.info = Object.fromEntries(Object.entries(d.properties || {}).map(([k, v]) => [k, {
+    type: v.type,
+    opts: (v[v.type]?.options || []).map((o) => o.name),
+    rel: v.relation?.data_source_id || '', relDb: v.relation?.database_id || '',
+  }]));
   if (!c.name || c.name === 'Banco do Notion') c.name = (d.title || []).map((x) => x.plain_text).join('') || c.name;
   try {
     const r = await call('GET', `/v1/data_sources/${id}/templates`);
@@ -415,11 +573,11 @@ async function doJob(j) {
   if (!c.schema) await loadSchema(c, true);
   const id = await ds(c);
   let nid = f.it.ndb === c.id || !f.it.ndb ? f.it.nid : '';
-  if (!nid && c.schema?.['ID Ponto'] === 'rich_text') {
+  if (!nid && j.tries && c.schema?.['ID Ponto'] === 'rich_text') {
     const q = await call('POST', `/v1/data_sources/${id}/query`, { filter: { property: 'ID Ponto', rich_text: { equals: f.it.id } }, page_size: 1 });
     nid = q.results?.[0]?.id;
   }
-  const body = { properties: props(f.it, f.p, f.t, c) };
+  const body = { properties: await resolveRelations(props(f.it, f.p, f.t, c), c) };
   if (nid) await call('PATCH', '/v1/pages/' + nid, body);
   else {
     const tpl = templateFor(f.it, f.p, f.t, c);
@@ -442,6 +600,11 @@ export async function createDatabase(link, name = 'Ponto') {
   conns().push(c); if (!cfg().def) cfg().def = c.id; saveCfg();
   await loadSchema(c, false);
   return c;
+}
+export async function createColumn(c, name, type) {
+  const id = await ds(c);
+  await call('PATCH', '/v1/data_sources/' + id, { properties: { [name]: { [type]: {} } } });
+  await loadSchema(c, false);
 }
 export async function addDatabase(link) {
   const c = { id: 'n-' + uid(), name: 'Banco do Notion', db: idFrom(link), ds: '', schema: null, templates: [], rules: [], tplDefault: '' };
@@ -484,6 +647,8 @@ function values(v) {
     case 'people': return (v.people || []).map((x) => x.name || '');
     case 'formula': { const f = v.formula || {}; return [String(f.string ?? f.number ?? f.boolean ?? (f.date && f.date.start) ?? '')]; }
     case 'url': case 'email': case 'phone_number': return [v[v.type] || ''];
+    case 'relation': return (v.relation || []).map((x) => REL_TITLE[x.id.replace(/-/g, '')] || x.id);
+    case 'status_': return [];
     default: return [];
   }
 }
@@ -507,7 +672,7 @@ export function fromNotion(P, it, c) {
     if (key) mapIn(mp.f, P[key], it);
   }
   // valores atuais das colunas, para fórmulas {notion:Coluna}
-  it.np = Object.fromEntries(Object.entries(P).filter(([, v]) => v && !['title', 'rich_text', 'relation', 'rollup', 'files', 'people'].includes(v.type)).map(([k, v]) => [k, values(v).join(', ').slice(0, 120)]).slice(0, 25));
+  it.np = Object.fromEntries(Object.entries(P).filter(([, v]) => v && !['title', 'rollup', 'files'].includes(v.type)).map(([k, v]) => [k, values(v).join(', ').slice(0, 120)]).slice(0, 25));
   const done = new Set();
   for (const r of rules(c)) {
     if (r.dir === 'out' || !r.prop || done.has(r.f)) continue;
@@ -540,6 +705,9 @@ export async function pull(c, start, end, dest) {
     cursor = r.has_more && results.length < 2000 ? r.next_cursor : null;
   } while (cursor);
 
+  // títulos das páginas relacionadas, para trazer o nome em vez do código
+  const relProps = new Set([...(c.map || []).filter((m) => m.dir !== 'out').map((m) => m.prop), ...rules(c).filter((r) => r.dir !== 'out').map((r) => r.prop)].filter((k) => c.info?.[k]?.type === 'relation'));
+  for (const k of relProps) { try { await relPages(c, k); } catch (e) { console.warn(e); } }
   const known = new Map();
   for (const p of Object.values(S.pages)) for (const t of p.tiles || []) for (const it of t.items || []) {
     if (it.nid) known.set(it.nid.replace(/-/g, ''), { p, it });
