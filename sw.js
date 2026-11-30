@@ -1,5 +1,5 @@
 // Service worker: abre instantâneo (cache primeiro) e atualiza em segundo plano.
-const CACHE = 'ponto-v36';
+const CACHE = 'ponto-v38';
 const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/store.js', 'js/shapes.js', 'js/notion.js', 'js/config.js', 'js/covers.js', 'js/xlsx.js', 'js/gcal.js', 'fonts/cormorant-garamond-latin-500-normal.woff2', 'fonts/jost-latin-400-normal.woff2', 'fonts/jost-latin-500-normal.woff2', 'fonts/cormorant-garamond-latin-600-normal.woff2',
   'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });

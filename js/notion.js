@@ -534,6 +534,9 @@ async function resolveRelations(o, c) {
 }
 
 // ---------------- Colunas e templates ----------------
+/** Num banco que já existe, o Ponto só cria a coluna "ID Ponto" (para reconhecer as tarefas). O resto você liga em "Propriedades casadas". */
+const ONLY_ID = () => ({ 'ID Ponto': { rich_text: {} } });
+/** Banco novo, criado pelo próprio Ponto: já nasce com as colunas básicas. */
 function baseSchema() {
   const o = { 'Feito': { checkbox: {} }, 'Categoria': { select: {} }, 'Data': { date: {} }, 'Prazo': { date: {} }, 'Concluída em': { date: {} }, 'Criada em': { date: {} }, 'Notas': { rich_text: {} }, 'Folha': { rich_text: {} }, 'ID Ponto': { rich_text: {} } };
   for (const pr of S.cfg.props) {
@@ -549,7 +552,7 @@ export async function loadSchema(c, addMissing = true) {
   const d = await call('GET', '/v1/data_sources/' + id);
   const have = Object.fromEntries(Object.entries(d.properties || {}).map(([k, v]) => [k, v.type]));
   if (addMissing) {
-    const missing = Object.fromEntries(Object.entries(baseSchema()).filter(([k]) => !have[k]));
+    const missing = Object.fromEntries(Object.entries(ONLY_ID()).filter(([k]) => !have[k]));
     if (Object.keys(missing).length) {
       const r = await call('PATCH', '/v1/data_sources/' + id, { properties: missing });
       Object.assign(have, Object.fromEntries(Object.entries(r.properties || {}).map(([k, v]) => [k, v.type])));
@@ -717,16 +720,24 @@ function notionCond(c, q) {
   return null;
 }
 export const PULL_TYPES = ['checkbox', 'select', 'status', 'multi_select', 'title', 'rich_text', 'url', 'email', 'phone_number', 'number', 'date', 'relation', 'formula'];
-export async function pull(c, start, end, dest, conds) {
+export async function pull(c, start, end, dest, conds, opt = {}) {
   if (!c.schema) await loadSchema(c, false);
   const id = await ds(c);
   const dateProps = Object.entries(c.schema || {}).filter(([, ty]) => ty === 'date').map(([k]) => k);
-  const useDates = ['Data', 'Prazo', ...dateProps.filter((k) => !['Data', 'Prazo', 'Criada em', 'Concluída em'].includes(k))].filter((k) => c.schema?.[k] === 'date');
+  // coluna de data: primeiro a que você ligou à Data (ou ao Dia da página); depois Data/Prazo; depois qualquer outra
+  const mapped = (fs) => (c.map || []).filter((m) => m.prop && m.dir !== 'out' && fs.includes(m.f) && c.schema?.[m.prop] === 'date').map((m) => m.prop);
+  const skipD = new Set([...mapped(['doneAt', 'created']), 'Criada em', 'Concluída em']);
+  const useDates = [...new Set([...mapped(['due', 'day']), 'Data', 'Prazo', ...dateProps.filter((k) => !skipD.has(k))])].filter((k) => c.schema?.[k] === 'date');
+  const dueMapped = mapped(['due']).length > 0;
   let filter;
   if (start && end) {
-    if (!useDates.length) throw new Error('Esse banco não tem coluna de data para filtrar.');
+    if (!useDates.length) throw new Error('Esse banco não tem coluna de data para filtrar por período. Em “O quê”, escolha trazer tudo, ou ligue uma coluna de data à “Data” em Propriedades casadas.');
     const range = (prop) => ({ and: [{ property: prop, date: { on_or_after: start } }, { property: prop, date: { on_or_before: end } }] });
     filter = useDates.length === 1 ? range(useDates[0]) : { or: useDates.slice(0, 2).map(range) };
+    if (opt.undated) { // também as que não têm data nenhuma
+      const empty = useDates.length === 1 ? { property: useDates[0], date: { is_empty: true } } : { and: useDates.slice(0, 2).map((prop) => ({ property: prop, date: { is_empty: true } })) };
+      filter = { or: [...(filter.or || [filter]), empty] };
+    }
   }
   const cf = (conds?.list || []).filter((q) => q.prop).map((q) => notionCond(c, q)).filter(Boolean);
   if (cf.length) {
@@ -749,31 +760,37 @@ export async function pull(c, start, end, dest, conds) {
     if (it.nid) known.set(it.nid.replace(/-/g, ''), { p, it });
     known.set('pid:' + it.id, { p, it });
   }
-  let added = 0, updated = 0;
+  let added = 0, updated = 0, undated = 0;
   const touched = new Set();
   for (const r of results) {
     const P = r.properties || {};
     const text = titleOf(P) || 'Sem título';
-    const done = P['Feito']?.type === 'checkbox' ? !!P['Feito'].checkbox : P['Status']?.type === 'status' ? /conclu|feit|done|complete/i.test(P['Status'].status?.name || '') : false;
+    // só lê das colunas que existem: o que não tem coluna no banco fica como está no Ponto
+    const fixed = {};
+    if (P['Feito']?.type === 'checkbox') fixed.done = !!P['Feito'].checkbox;
+    else if (P['Status']?.type === 'status') fixed.done = /conclu|feit|done|complete/i.test(P['Status'].status?.name || '');
+    if (!dueMapped && P['Prazo']?.type === 'date') fixed.due = (P['Prazo'].date?.start || '').slice(0, 10);
+    if (P['Notas'] && ['rich_text', 'title'].includes(P['Notas'].type)) fixed.notes = pt(P['Notas']);
     const day = firstDate(P, useDates);
-    const due = P['Prazo']?.type === 'date' ? (P['Prazo'].date?.start || '').slice(0, 10) : '';
-    const notes = P['Notas'] ? pt(P['Notas']) : '';
+    const done = !!fixed.done, due = fixed.due || '', notes = fixed.notes || '';
     const ref = known.get(r.id.replace(/-/g, '')) || (P['ID Ponto'] ? known.get('pid:' + pt(P['ID Ponto'])) : null);
     if (ref) {
       const it = ref.it, before = JSON.stringify(it);
-      Object.assign(it, { text, done, due, notes, nid: r.id, ndb: c.id });
-      if (!done) it.doneAt = '';
+      Object.assign(it, { text, ...fixed, nid: r.id, ndb: c.id });
+      if ('done' in fixed && !fixed.done) it.doneAt = '';
       fromNotion(P, it, c);
       if (JSON.stringify(it) !== before) { touched.add(ref.p); updated++; }
       continue;
     }
     const doneAt = (P['Concluída em']?.date?.start || '').slice(0, 10);
     const it = fromNotion(P, { id: uid(), text, cat: '', done, doneAt: done ? doneAt : '', due, notes, created: (r.created_time || '').slice(0, 10), nid: r.id, ndb: c.id, props: {} }, c);
+    if (!it.due && dueMapped) it.due = day; // ainda sem data ligada: usa a do dia
     let p, t;
     if (dest.tile) { p = dest.page; t = dest.tile; }
     else {
-      if (!day) continue;
-      p = dest.days(day);
+      if (!day && !opt.undated) { undated++; continue; }
+      if (!day) undated++;
+      p = dest.days(day || opt.undated);
       t = p.tiles.find((x) => x.type === 'lista' && connFor(x)?.id === c.id) || p.tiles.find((x) => x.type === 'lista');
       if (!t) { t = tile('lista', { title: 'Tarefas', showTitle: false }); p.tiles.unshift(t); }
     }
@@ -781,6 +798,6 @@ export async function pull(c, start, end, dest, conds) {
     touched.add(p); added++;
   }
   touched.forEach((p) => savePage(p));
-  return { added, updated, total: results.length };
+  return { added, updated, total: results.length, undated, dateCols: useDates };
 }
 export { clone };

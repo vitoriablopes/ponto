@@ -96,3 +96,10 @@ Em Ajustes › Notion › banco › "Trazer do Notion automaticamente", escolha 
 - **Quando:** só ao abrir o app, ou também a cada 15 minutos ou a cada hora enquanto ele está aberto.
 
 As tarefas com data no período vão para as páginas dos dias; o que já existe no Ponto é atualizado. Se você definiu condições em Trazer… › "Só o que no Notion…", elas valem aqui também. Voltar ao app depois de mais de 10 minutos fora conta como abrir de novo.
+
+## Colunas que o Ponto cria
+- Num banco que já existe, o Ponto só cria a coluna **ID Ponto**, que serve para reconhecer as tarefas dos dois lados. Nenhuma outra coluna é criada sozinha.
+- Para as tarefas virem do Notion para os dias certos, ligue sua coluna de data à **Data** em Propriedades casadas (o nome da coluna pode ser qualquer um). Sem isso, o Ponto usa uma coluna chamada Data ou Prazo, se houver, ou a primeira coluna de data do banco.
+- Ao trazer, só muda no Ponto o que tem coluna no Notion (casada ou com o nome padrão). O que não tem coluna fica como está, e nada é apagado.
+- No "Trazer…", vêm também as tarefas sem data nenhuma: vão para o dia de hoje, ou para a grade escolhida em "Onde colocar". O trazer automático continua trazendo só as que têm data no período.
+- Se nada vier, confira as condições em "Só o que no Notion…" do Trazer…: elas também valem para o trazer automático.

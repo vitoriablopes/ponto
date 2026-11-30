@@ -3186,7 +3186,7 @@ function autoPullHTML(c) {
   return `<div class="apbox"><p class="lab">Trazer do Notion automaticamente</p>${seg('apon', ap.on ? 1 : 0, [[0, 'Desligado'], [1, 'Ligado']])}
     ${ap.on ? `<p class="lab">O quê</p>${seg('aprange', ap.range || 'semana', AP_RANGES)}
       <p class="lab">Quando</p>${seg('apevery', ap.every ?? 15, [[0, 'Ao abrir o app'], [15, 'E a cada 15 min'], [60, 'E a cada hora']])}
-      <p class="muted">Traz para os dias as tarefas com data no período (o que já está aqui é atualizado). Usa as condições de “Só o que no Notion…” do Trazer…, se houver.${st?.at ? ` Última vez: ${new Date(st.at).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}${st.err ? ' — erro: ' + esc(st.err) : st.n ? ` (${st.n} novas/atualizadas)` : ''}.` : ''}</p>
+      <p class="muted">Traz para os dias as tarefas com data no período (o que já está aqui é atualizado). Usa as condições de “Só o que no Notion…” do Trazer…, se houver.${st?.at ? ` Última vez: ${new Date(st.at).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}${st.err ? ' — erro: ' + esc(st.err) : st.n ? ` (${st.n} novas/atualizadas)` : ' (nada novo)'}${(c.pullConds?.list || []).some((q) => q.prop) ? ' Atenção: há condições em “Só o que no Notion…” filtrando o que vem.' : ''}.` : ''}</p>
       <button class="lk" data-apnow>trazer agora</button>` : '<p class="muted">Desligado: só traz quando você tocar em Trazer….</p>'}</div>`;
 }
 let apBusy = false;
@@ -3210,7 +3210,7 @@ async function autoPull(force = false, only = '') {
     try {
       const r = await NT.pull(c, x, y, { days: (k) => getPage('d', k) }, c.pullConds);
       const n = (r.added || 0) + (r.updated || 0); changed += n;
-      st[c.id] = { at: Date.now(), n };
+      st[c.id] = { at: Date.now(), n, undated: r.undated || 0 };
     } catch (err) { st[c.id] = { at: Date.now(), err: err.message }; }
   }
   try { localStorage.setItem('ponto:autopull', JSON.stringify(st)); } catch (e) {}
@@ -3261,7 +3261,7 @@ function pullSheet(opts = {}) {
     <button class="btn wide" data-pr>Trazer de ${fmtR(parse(from), parse(to))}</button>
     ${conn?.schema ? pcondsHTML() : ''}
     <p class="msg">${busy ? 'Trazendo…' : esc(msg)}</p>
-    <p class="muted">Com período, vem o que tem data (Data, Prazo ou outra coluna de data) dentro dele. O que já está aqui é atualizado; o símbolo segue as regras desse banco.</p>
+    <p class="muted">Com período, vem o que tem data dentro dele e também o que não tem data nenhuma${dest === 'grade' && opts.tile ? '' : ' (vai para hoje)'}. O que já está aqui é atualizado; o símbolo segue as regras desse banco.</p>
     ${conn ? `<div class="apbox"><p class="lab">Trazer sozinho deste banco</p>${seg('papon', conn.autoPull?.on ? 1 : 0, [[0, 'Desligado'], [1, 'Ligado']])}
       ${conn.autoPull?.on ? `${seg('paprange', conn.autoPull.range || 'semana', AP_RANGES)}<p class="muted">Ao abrir o app${(conn.autoPull.every ?? 15) ? ` e a cada ${conn.autoPull.every === 60 ? 'hora' : (conn.autoPull.every ?? 15) + ' min'}` : ''}, com as condições acima. Mais opções em Ajustes › Notion.</p>` : ''}</div>` : ''}`;
   const run = async (x, y, redraw) => {
@@ -3271,9 +3271,10 @@ function pullSheet(opts = {}) {
     busy = true; redraw();
     try {
       const target = dest === 'grade' && opts.tile ? { tile: opts.tile, page: opts.page } : { days: (k) => getPage('d', k) };
-      const r = await NT.pull(conn, x, y, target, conn.pullConds);
+      // no "Trazer…" vêm também as sem data: na grade escolhida, ou no dia de hoje
+      const r = await NT.pull(conn, x, y, target, conn.pullConds, { undated: today() });
       if (target.tile) commit(opts.page);
-      msg = r.added || r.updated ? `${r.added} novas · ${r.updated} atualizadas` : 'Nada novo.';
+      msg = (r.added || r.updated ? `${r.added} novas · ${r.updated} atualizadas` : r.total ? `Nada novo (${r.total} já estavam iguais).` : 'Nada encontrado no Notion com esses critérios.' + ((conn.pullConds?.list || []).some((q) => q.prop) ? ' Há condições em “Só o que no Notion…” — elas podem estar deixando tudo de fora.' : '')) + (r.undated && !target.tile ? ` ${r.undated === 1 ? 'A sem data foi' : `As ${r.undated} sem data foram`} para hoje.` : '');
     } catch (err) { msg = 'Notion: ' + err.message; }
     busy = false; redraw(); render();
   };
