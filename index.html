@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-theme="claro">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Ponto</title>
+  <meta name="description" content="Bullet journal simples: grades, listas com símbolos, calendários e hábitos.">
+  <meta name="theme-color" content="#f5f3ee">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Ponto">
+  <script>try{var t=localStorage.getItem('ponto:theme');if(t)document.documentElement.dataset.theme=t;if(t==='escuro'||(t==='auto'&&matchMedia('(prefers-color-scheme: dark)').matches))document.querySelector('meta[name=theme-color]').content='#171614'}catch(e){}</script>
+  <link rel="stylesheet" href="css/app.css">
+  <link rel="modulepreload" href="js/app.js">
+  <link rel="modulepreload" href="js/store.js">
+  <link rel="modulepreload" href="js/shapes.js">
+  <link rel="modulepreload" href="js/notion.js">
+  <link rel="modulepreload" href="js/config.js">
+  <link rel="modulepreload" href="js/covers.js">
+  <link rel="preload" href="fonts/cormorant-garamond-latin-500-normal.woff2" as="font" type="font/woff2" crossorigin>
+</head>
+<body>
+  <main id="view"></main>
+  <nav id="bar" aria-label="Menu">
+    <a href="#casa" data-tab="casa" aria-label="Casa"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4.5 10.5 12 4.5l7.5 6V19a.5.5 0 0 1-.5.5h-4.5v-5h-5v5H5a.5.5 0 0 1-.5-.5Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></a>
+    <a href="#dia" data-tab="dia">Dia</a>
+    <a href="#semana" data-tab="semana">Semana</a>
+    <a href="#mes" data-tab="mes">Mês</a>
+    <a href="#ajustes" data-tab="ajustes" aria-label="Ajustes"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="16" cy="7" r="2" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="10" cy="17" r="2" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></a>
+  </nav>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <noscript><p style="padding:2rem">O Ponto precisa de JavaScript.</p></noscript>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

@@ -1,1 +1,37 @@
-# bujo
+# Ponto
+
+Bullet journal simples: fundo off-white, letras pretas, grades flexíveis (estilo Grid Diary e xTiles), listas com símbolos que se preenchem, calendários, hábitos, relógio, contagem regressiva, cadernos com capa, sincronização entre aparelhos e envio para o Notion.
+
+## Publicar no GitHub Pages
+1. Crie um repositório novo chamado `ponto` (público).
+2. Envie todos os arquivos desta pasta (Add file › Upload files).
+3. **Settings › Pages**: Source = Deploy from a branch, Branch = `main`, pasta `/ (root)`.
+4. Abra `https://vitoriablopes.github.io/ponto/`. No celular: menu do navegador › **Instalar app** / **Adicionar à tela inicial**.
+
+O login usa o mesmo projeto do Firebase do Atelier e da Oficina (`js/config.js`). As regras que já estão publicadas (`usuarios/{uid}/{documento=**}`) cobrem o Ponto, e `vitoriablopes.github.io` já está nos domínios autorizados, então não precisa mexer no Firebase.
+
+## Como usar
+- **Modo escuro**: Ajustes › Aparência (claro, escuro ou igual ao celular).
+- **Barra de baixo**: casinha (Bom dia + estante de cadernos), Dia, Semana, Mês, ajustes.
+- **Lápis** no alto de qualquer página: mostra o ⋯ de cada grade (tipo, tamanho, título, fonte, cor, filtro, ordem, Notion) e a barra para adicionar grades, mudar o título da página e definir a página onde o app abre. Fora do lápis, tudo fica limpo.
+- **Tamanho da grade**: largura (1/3, 1/2, 2/3, inteira) e altura. Com altura escolhida, você decide o que acontece quando o conteúdo passa: a grade cresce, você rola dentro dela, ou toca no ícone do canto para ampliar. Calendários se ajustam ao tamanho da grade.
+- **Tipos de grade**: lista (símbolos, caixinha, marcadores ou números), texto/pergunta, calendário do mês, semana, hábitos (mensal ou semanal), relógio (analógico ou digital), contagem regressiva.
+- **Tarefas**: toque no símbolo para concluir; toque no texto para ver detalhes (prazo, concluída em, criada em, notas, suas propriedades, levar para amanhã).
+- **Atalhos**: em Ajustes › Símbolos, cada símbolo tem um atalho. Numa lista, escreva `/fac` + espaço e o próximo item já entra com aquele símbolo.
+- **Modelos**: Ajustes › Modelos (ou lápis › "Usar como modelo") define como nasce cada dia, semana e mês.
+- **Capas**: dentro de um caderno, toque na capa.
+- **Deslize** para os lados para mudar de dia/semana/mês. No computador, as setas do teclado fazem o mesmo.
+
+## Rapidez
+O app abre na hora com o que está salvo no aparelho e sincroniza com a conta em segundo plano. Depois da primeira visita funciona offline. Quando você publicar uma versão nova, ela aparece na segunda vez que abrir o app.
+
+## Notion
+Veja `NOTION.md` (conector na Cloudflare, vários bancos, regras, templates, fórmulas, enviar e trazer).
+
+## Arquivos
+- `index.html`, `css/app.css`, `js/app.js` — interface
+- `js/store.js` — dados no aparelho + sincronização Firebase
+- `js/notion.js` — envio e importação do Notion
+- `js/covers.js` — capas dos cadernos · `js/shapes.js` — símbolos
+- `notion-worker.js` — conector para colar na Cloudflare
+- `sw.js`, `manifest.webmanifest`, `icons/` — app instalável e offline
