@@ -53,7 +53,7 @@ function patternBg(p, c) {
 const okImg = (s) => typeof s === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(s);
 
 export function defaultCover(i = 0) {
-  return { kind: 'cor', color: COVER_COLORS[(i * 5) % 12][0], pattern: 'liso', spine: true, label: 'retangulo', labelPos: 'alto', labelFont: 'serif', band: false };
+  return { kind: 'cor', color: COVER_COLORS[(i * 5) % 12][0], pattern: 'liso', spine: true, label: 'retangulo', labelPos: 'meio', labelFont: 'sans', labelStyle: 'cracha', labelTop: 'OLÁ', labelSub: 'meu nome é', labelTopColor: '#d23a2c', band: false };
 }
 
 /** HTML da capa. img: dataURL da imagem (guardada à parte). */
@@ -66,8 +66,13 @@ export function coverHTML(b, img, i = 0) {
   const spine = c.spine ? `<span class="cv-spine" style="background:${hex(c.spineColor) || shade(color, -0.28)}"></span>` : '';
   const band = c.band ? `<span class="cv-band" style="background:${hex(c.bandColor) || '#1d1c1a'}"></span>` : '';
   const text = c.labelText != null && c.labelText !== '' ? c.labelText : b.name;
-  const label = c.label && c.label !== 'nenhuma'
-    ? `<span class="cv-label cv-${c.label} pos-${c.labelPos || 'alto'}${c.labelFont === 'serif' ? ' serif' : ''}"><span>${esc(c.labelHide ? '' : text)}</span></span>` : '';
+  let label = '';
+  if (c.label && c.label !== 'nenhuma') {
+    const body = `<span class="cv-name">${esc(c.labelHide ? '' : text)}</span>`;
+    label = c.labelStyle === 'cracha'
+      ? `<span class="cv-label cracha cv-${c.label} pos-${c.labelPos || 'meio'}${c.labelFont === 'serif' ? ' serif' : ''}"><span class="cv-top" style="background:${hex(c.labelTopColor) || '#d23a2c'}">${c.labelTop ? `<b>${esc(c.labelTop)}</b>` : ''}${c.labelSub ? `<i>${esc(c.labelSub)}</i>` : ''}</span>${body}</span>`
+      : `<span class="cv-label cv-${c.label} pos-${c.labelPos || 'alto'}${c.labelFont === 'serif' ? ' serif' : ''}">${body}</span>`;
+  }
   return `<span class="cover${c.spine ? ' sp' : ''}" style="background:${bg}">${spine}${band}${label}</span>`;
 }
 

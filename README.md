@@ -19,6 +19,11 @@ O login usa o mesmo projeto do Firebase do Atelier e da Oficina (`js/config.js`)
 - **Contadores**: tipo de grade Contador (total, por dia, semana ou mês, com meta). Crie em Ajustes › Contadores ou direto na grade.
 - **Símbolos fixos**: em Ajustes › Símbolos, "Ao tocar no símbolo" pode ser concluir, sempre vazado ou sempre preenchido (bom para notas, ideias, eventos).
 - **Modelos** valem do período atual para frente; o que já passou fica como estava.
+- **Novos tipos**: texto fixo (com **negrito**, *itálico*, # título, - lista, > citação), imagem, humor (mês ou ano em pixels), resumo do período (tarefas, hábitos, contadores, humor), timer/pomodoro (pode somar num contador a cada foco).
+- **Contadores**: cada +1 fica guardado no dia; a grade mostra o dia ou a soma da semana, mês, ano ou total, com média por dia, meta e histórico.
+- **Caber na tela**: no lápis, "Tamanho das grades › Caber na tela" divide a tela entre as grades sem rolar; com uma grade só, ela ocupa a página inteira.
+- **Listas**: o + no canto inferior direito abre o campo para escrever.
+- **Ícones**: 1.500 ícones (Phosphor) com busca em português, cada um vazado e preenchido.
 - **Tipos de grade**: lista (símbolos, caixinha, marcadores ou números), texto/pergunta, calendário do mês, semana, hábitos (mensal ou semanal), relógio (analógico ou digital), contagem regressiva.
 - **Reordenar**: segure uma tarefa por meio segundo e arraste.
 - **Barra de baixo**: Ajustes › Barra de baixo escolhe quais páginas (casa, dia, semana, mês, ano, cadernos, folhas, ajustes) aparecem, em que ordem, e se cada uma é texto ou ícone.

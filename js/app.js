@@ -1,5 +1,5 @@
 import { S, on, initSync, savePage, saveCfg, saveMarks, tile, uid, clone, signInGoogle, signInEmail, resetPassword, signOut, exportData, importData } from './store.js';
-import { SHAPES, COLORS, svg, safeColor, inkify } from './shapes.js';
+import { SHAPES, COLORS, svg, safeColor, inkify, PH, registerIcons } from './shapes.js';
 import * as NT from './notion.js';
 import { COVER_COLORS, PATTERNS, coverHTML, resizeImage, defaultCover } from './covers.js';
 
@@ -41,6 +41,7 @@ const OFF = {};
 let WADD = null;
 let pendingRender = false;
 let SHEET = null;
+let ADDING = null; // grade de lista com o campo de adicionar aberto
 let ZOOM = null; // grade ampliada
 
 // ---------------- rotas ----------------
@@ -242,9 +243,9 @@ function render(force) {
   renderBar();
   document.body.dataset.view = R.view;
   if (R.view === 'page') { cur = getPage(R.kind, R.key); view.innerHTML = pageHTML(cur); sizeAreas(); tickClocks(); }
-  else if (R.view === 'casa') view.innerHTML = casaHTML();
-  else if (R.view === 'caderno') view.innerHTML = bookHTML(S.cfg.books.find((x) => x.id === R.key));
-  else if (R.view === 'ajustes') view.innerHTML = settingsHTML();
+  else if (R.view === 'casa') { document.body.classList.remove('fitpage'); view.innerHTML = casaHTML(); }
+  else if (R.view === 'caderno') document.body.classList.remove('fitpage'), view.innerHTML = bookHTML(S.cfg.books.find((x) => x.id === R.key));
+  else if (R.view === 'ajustes') { document.body.classList.remove('fitpage'); view.innerHTML = settingsHTML(); }
 }
 let rS = null;
 const renderSoon = () => { clearTimeout(rS); rS = setTimeout(render, 120); };
@@ -306,18 +307,24 @@ function pageHTML(p) {
     <button class="ib edit${editing ? ' on' : ''}" data-edit aria-label="${editing ? 'Pronto' : 'Editar'}" title="${editing ? 'Pronto' : 'Editar'}">${editing ? ICON.ok : ICON.pen}</button></div></header>`;
   const tiles = p.tiles.map((t) => tileHTML(t, p)).join('');
   const empty = !p.tiles.length ? `<p class="empty">Folha em branco. Toque no lápis para colocar grades.</p>` : '';
-  return head + empty + `<div class="grid">${tiles}</div>` + (editing ? editBar(p) : '');
+  const fit = fitOf(p) && !editing;
+  document.body.classList.toggle('fitpage', fit);
+  return head + empty + `<div class="grid${fit ? ' fit' : ''}">${tiles}</div>` + (editing ? editBar(p) : '');
 }
 function loginHint() {
   if (!S.configured || S.user || !S.ready || sessionStorage.getItem('ponto:nohint')) return '';
   return `<p class="hint">Entre na sua conta para ver tudo em qualquer aparelho. <a href="#ajustes">Entrar</a> · <button class="lk" data-nohint>agora não</button></p>`;
 }
+/** Página que cabe na tela: folhas guardam em si; dia/semana/mês/ano guardam nos ajustes. */
+const fitOf = (p) => (p.kind === 'p' ? !!p.fit : p.kind === 't' ? false : !!S.cfg.fitK?.[TPLK[p.kind]]);
 function editBar(p) {
   const ts = p.kind === 'p' ? p.ts || 'm' : S.cfg.ts || 'm';
   const homeKey = p.kind === 'p' ? 'f:' + p.id : TPLK[p.kind];
   return `<div class="eb">
     <p class="lab">Adicionar grades</p>
     <div class="chips"><button data-addt="1">+ 1 grade</button><button data-addt="2x2">+ 4 (2 × 2)</button><button data-addt="2x3">+ 6 (2 × 3)</button><button data-addt="3x2">+ 6 (3 × 2)</button></div>
+    ${p.kind !== 't' ? `<p class="lab">Tamanho das grades</p>${seg('pfit', fitOf(p) ? 1 : 0, [[0, 'Rolar a página'], [1, 'Caber na tela']])}
+    <p class="muted">${fitOf(p) ? 'Todas as grades dividem a tela, sem rolar. A altura de cada uma (P, M, G…) vira o peso dela. Com uma grade só, ela ocupa a página inteira.' : 'Cada grade tem o tamanho dela e a página rola.'}${p.kind !== 'p' ? ` Vale para todas as páginas de ${{ d: 'dia', w: 'semana', m: 'mês', y: 'ano' }[p.kind]}.` : ''}</p>` : ''}
     <p class="lab">Título da página</p>
     <div class="chips">${p.kind === 'p' ? `<button data-pshow aria-pressed="${p.showTitle !== false}">${p.showTitle !== false ? 'Mostrando' : 'Escondido'}</button>` : ''}
       ${['p', 'm', 'g'].map((s) => `<button data-pts="${s}" aria-pressed="${ts === s}">${{ p: 'Pequeno', m: 'Médio', g: 'Grande' }[s]}</button>`).join('')}
@@ -334,23 +341,28 @@ function editBar(p) {
 function tileHTML(lt, lp) {
   const S2 = src(lt), t0 = S2 ? S2.t : lt, p = S2 ? S2.p : lp;
   // a grade ligada usa o conteúdo da original, mas tamanho e título próprios
-  const t = S2 ? { ...t0, id: lt.id, w: lt.w, h: lt.h, ov: lt.ov, title: lt.title || t0.title, showTitle: lt.showTitle, tsz: lt.tsz, tf: lt.tf, tb: lt.tb, ti: lt.ti, tc: lt.tc, items: t0.items, link: lt.link, flt: lt.flt, sort: lt.sort, doneLast: lt.doneLast } : lt;
+  const t = S2 ? { ...t0, id: lt.id, w: lt.w, h: lt.h, ov: lt.ov, title: lt.title || t0.title, showTitle: lt.showTitle, tsz: lt.tsz, tf: lt.tf, tb: lt.tb, ti: lt.ti, tc: lt.tc, items: t0.items, link: lt.link, flt: lt.flt, sort: lt.sort, doneLast: lt.doneLast, cper: lt.cper || t0.cper, cavg: lt.cavg, chist: lt.chist } : lt;
   const w = [2, 3, 4, 6].includes(t.w) ? t.w : 6, h = +t.h || 0;
   const title = t.showTitle && t.title ? `<h2 class="tt ts-${t.tsz || 'm'}${t.tf === 'serif' ? ' serif' : ''}" style="${styleOf(t.tb, t.ti, t.tc)}">${esc(t.title)}</h2>` : '';
   let body = '';
   if (t.type === 'lista') body = listHTML(t, p);
-  else if (t.type === 'texto') body = `<textarea class="ta" data-ta rows="2" style="${styleOf(t.xb, t.xi, t.xc)}" placeholder="${esc(!title && t.title ? t.title : 'Escreva…')}" aria-label="${esc(t.title || 'Texto')}">${esc(t.text)}</textarea>`;
+  else if (t.type === 'texto') body = `<textarea class="ta${textCls(t)}" data-ta rows="2" style="${styleOf(t.xb, t.xi, t.xc)}" placeholder="${esc(!title && t.title ? t.title : 'Escreva…')}" aria-label="${esc(t.title || 'Texto')}">${esc(t.text)}</textarea>`;
   else if (t.type === 'mes') body = monthHTML(t, p);
   else if (t.type === 'semana') body = weekHTML(t, p);
   else if (t.type === 'habitos') body = habitsHTML(t, p);
   else if (t.type === 'relogio') body = clockHTML(t);
   else if (t.type === 'contagem') body = countHTML(t);
-  else if (t.type === 'contador') body = counterHTML(t, p);
+  else if (t.type === 'contador') body = counterHTML(t, lp);
+  else if (t.type === 'nota') body = noteHTML(t);
+  else if (t.type === 'imagem') body = imageHTML(t);
+  else if (t.type === 'humor') body = moodHTML(t, lp);
+  else if (t.type === 'timer') body = timerHTML(t);
+  else if (t.type === 'resumo') body = resumoHTML(t, lp);
   if (lt.link && !S2) body = `<p class="muted">A grade ligada foi apagada. ${editing ? 'Toque em ⋯ para desligar.' : ''}</p>`;
   if (S2 && editing) body = `<button class="lk linkb" data-golink>ligada a: ${esc(linkLabel(S2.p, S2.t))} ›</button>` + body;
   const ov = h ? (t.ov || 'rola') : 'cresce';
   const zoomed = ZOOM === t.id;
-  return `<section class="tile ty-${t.type}${h ? ' fixh ov-' + ov : ''}${editing ? ' ed' : ''}${zoomed ? ' zoomed' : ''}" data-tile="${t.id}" style="--w:${w};${h ? `--h:${h};` : ''}">
+  return `<section class="tile ty-${t.type}${t.type === 'lista' && ADDING === lt.id ? ' adding' : ''}${h ? ' fixh ov-' + ov : ''}${editing ? ' ed' : ''}${zoomed ? ' zoomed' : ''}" data-tile="${t.id}" style="--w:${w};${h ? `--h:${h};` : ''}--fw:${h || 2};">
     ${editing ? `<button class="tmenu" data-tmenu aria-label="Ajustar grade">${ICON.dots}</button>` : ''}${zoomed ? `<button class="tmenu" data-unzoom aria-label="Fechar">${ICON.ok}</button>` : ''}${title}<div class="tb">${body}</div>${h && ov === 'ampliar' && !zoomed ? `<button class="zoomb" data-zoom aria-label="Ampliar grade">${ICON.zoom}</button>` : ''}</section>`;
 }
 
@@ -404,10 +416,10 @@ function listHTML(t, p) {
       ${ls === 'simbolos' && k.fix ? `<button class="sym ls-${ls} fixed" data-open aria-label="${esc(k.name)}: ${esc(it.text)}">${marker(t, it, i)}</button>` : `<button class="sym ls-${ls}" data-toggle aria-label="${it.done ? 'Desmarcar' : 'Concluir'}: ${esc(it.text)}">${marker(t, it, i)}</button>`}
       <button class="tx" data-open style="${st}">${esc(it.text)}${it.due && t.showDue !== false ? `<span class="due${!it.done && it.due < today() ? ' late' : ''}">${fmtShort(it.due)}</span>` : ''}</button></li>`;
   }).join('');
-  const ph = !t.showTitle && t.title && !t.items.length ? t.title : 'Adicionar…';
+  const ph = !t.showTitle && t.title && !t.items.length ? t.title : 'Nova linha';
   const badge = editing && (filtered(t) || (t.sort && t.sort !== 'manual')) ? `<p class="fbadge">${filtered(t) ? `filtro: mostrando ${vis.length} de ${t.items.length}` : ''}${t.sort && t.sort !== 'manual' ? `${filtered(t) ? ' · ' : ''}ordem: ${{ prazo: 'prazo', simbolo: 'símbolo', alfa: 'A–Z', recentes: 'mais novas' }[t.sort]}` : ''}</p>` : '';
   return `${badge}<ul class="items" style="${styleOf(t.xb, t.xi, t.xc)}">${items}</ul>
-    <div class="add">${ls === 'simbolos' ? `<button class="sym" data-addcat aria-label="Símbolo: ${esc(c.name)}">${svg(c.shape, c.color, false, 18)}</button>` : `<span class="sym ls-${ls}" aria-hidden="true">${ls === 'numeros' ? `<span class="num">${vis.length + 1}.</span>` : marker(t, null, 0)}</span>`}<input class="addin" data-addin placeholder="${esc(ph)}" enterkeyhint="enter" autocomplete="off" autocapitalize="sentences" aria-label="Nova linha"></div><div class="slash" hidden></div>`;
+    <div class="add">${ls === 'simbolos' ? `<button class="sym" data-addcat aria-label="Símbolo: ${esc(c.name)}">${svg(c.shape, c.color, false, 18)}</button>` : `<span class="sym ls-${ls}" aria-hidden="true">${ls === 'numeros' ? `<span class="num">${vis.length + 1}.</span>` : marker(t, null, 0)}</span>`}<input class="addin" data-addin placeholder="${esc(ph)}" enterkeyhint="enter" autocomplete="off" autocapitalize="sentences" aria-label="Nova linha"></div><div class="slash" hidden></div><button class="plus" data-plus aria-label="Adicionar">+</button>`;
 }
 
 function monthHTML(t, p) {
@@ -420,8 +432,13 @@ function monthHTML(t, p) {
   for (let d = 1; d <= n; d++) {
     const k = ymd(new Date(first.getFullYear(), first.getMonth(), d, 12));
     const its = dayItems(k);
-    const dots = its.slice(0, 4).map(({ it }) => { const c = catOf(it.cat); return svg(c.shape, c.color, filledOf(it), 8); }).join('') + (its.length > 4 ? '<i>+</i>' : '');
-    cells += `<button class="cd${its.length ? ' has' : ''}${k === td ? ' now' : ''}${p.kind === 'd' && k === p.key ? ' sel' : ''}" data-go="dia/${k}" aria-label="${d} de ${MESES[first.getMonth()]}"><b>${d}</b><span class="dots">${dots}</span></button>`;
+    const show = t.calShow || 'simbolos';
+    const dots = show === 'simbolos' ? its.slice(0, 4).map(({ it }) => { const c = catOf(it.cat); return svg(c.shape, c.color, filledOf(it), 8); }).join('') + (its.length > 4 ? '<i>+</i>' : '') : '';
+    const txt = show === 'texto' ? its.slice(0, 3).map(({ it }) => `<span class="${filledOf(it) && !catOf(it.cat).fix ? 'dn' : ''}">${esc(it.text)}</span>`).join('') : '';
+    let heat = '';
+    if (t.calHeat === 'humor') { const v = S.marks.mood?.[k]; if (v) heat = `background:${(S.cfg.moods?.length === 5 ? S.cfg.moods : MOODS_DEFAULT)[v - 1][1]}55`; }
+    else if (t.calHeat) { const h = habOf(t.calHeat); if (h && S.marks.m[h.id]?.[k]) heat = `background:${h.color}40`; }
+    cells += `<button class="cd${its.length ? ' has' : ''}${k === td ? ' now' : ''}${p.kind === 'd' && k === p.key ? ' sel' : ''}${show === 'texto' ? ' wt' : ''}" style="${heat}" data-go="dia/${k}" aria-label="${d} de ${MESES[first.getMonth()]}"><b>${d}</b>${show === 'simbolos' ? `<span class="dots">${dots}</span>` : ''}${txt ? `<span class="ctx">${txt}</span>` : ''}</button>`;
   }
   const yr = first.getFullYear() !== new Date().getFullYear() ? ' ' + first.getFullYear() : '';
   return `<div class="ch"><button class="ib sm" data-off="-1" aria-label="Mês anterior">${ICON.l}</button><button class="chl" data-go="mes/${ymd(first).slice(0, 7)}">${cap(MESES[first.getMonth()])}${yr}</button><button class="ib sm" data-off="1" aria-label="Próximo mês">${ICON.r}</button></div>
@@ -464,31 +481,240 @@ function habitsHTML(t, p) {
       const k = ymd(d), on = !!m[k]; if (on) count++;
       return `<button class="hc${on ? ' on' : ''}${k === td ? ' now' : ''}" data-hab="${h.id}|${k}" aria-label="${esc(h.name)}, ${d.getDate()}/${pad(d.getMonth() + 1)}" aria-pressed="${on}">${svg(h.shape, h.color, on, 26)}<i>${t.period === 'semana' ? DL[d.getDay()] : d.getDate()}</i></button>`;
     }).join('');
-    return `<div class="hab"><div class="hn">${svg(h.shape, h.color, false, 13)}<span>${esc(h.name)}</span><small>${count}/${days.length}</small></div><div class="hcs ${t.period === 'semana' ? 'wk7' : 'mo'}">${cells}</div></div>`;
+    let streak = 0;
+    if (t.hstreak !== false) { let x = parse(today()); if (!m[ymd(x)]) x = addDays(x, -1); while (m[ymd(x)] && streak < 999) { streak++; x = addDays(x, -1); } }
+    return `<div class="hab"><div class="hn">${svg(h.shape, h.color, false, 13)}<span>${esc(h.name)}</span>${streak > 1 ? `<em class="strk" title="Dias seguidos">${streak} seguidos</em>` : ''}<small>${count}/${days.length}</small></div><div class="hcs ${t.period === 'semana' ? 'wk7' : 'mo'}">${cells}</div></div>`;
   }).join('');
   return `<div class="ch"><button class="ib sm" data-off="-1" aria-label="Anterior">${ICON.l}</button><span class="chl">${label}</span><button class="ib sm" data-off="1" aria-label="Próximo">${ICON.r}</button></div>${rows}`;
 }
 
 // ---------------- widgets ----------------
+const textCls = (t) => ` xs-${t.xs || 'm'} xa-${t.xa || 'esq'}${t.xf === 'serif' ? ' serif' : ''}${t.xl ? ' lines-' + t.xl : ''}`;
+
+/** Texto fixo com marcação simples: **negrito**, *itálico*, # título, - lista, > citação. */
+function md(src) {
+  const inl = (x) => esc(x).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/(^|[^*])\*(?!\s)(.+?)\*/g, '$1<i>$2</i>').replace(/~~(.+?)~~/g, '<s>$1</s>');
+  const out = []; let list = null;
+  for (const raw of String(src || '').split('\n')) {
+    const l = raw.trimEnd();
+    const li = l.match(/^\s*[-•]\s+(.*)/), ol = l.match(/^\s*\d+[.)]\s+(.*)/);
+    if (li || ol) { const tag = li ? 'ul' : 'ol'; if (!list || list !== tag) { if (list) out.push(`</${list}>`); out.push(`<${tag}>`); list = tag; } out.push(`<li>${inl((li || ol)[1])}</li>`); continue; }
+    if (list) { out.push(`</${list}>`); list = null; }
+    if (/^#\s+/.test(l)) out.push(`<h4>${inl(l.replace(/^#\s+/, ''))}</h4>`);
+    else if (/^>\s?/.test(l)) out.push(`<blockquote>${inl(l.replace(/^>\s?/, ''))}</blockquote>`);
+    else if (/^-{3,}$/.test(l)) out.push('<hr>');
+    else if (!l) out.push('<p class="sp"></p>');
+    else out.push(`<p>${inl(l)}</p>`);
+  }
+  if (list) out.push(`</${list}>`);
+  return out.join('');
+}
+function noteHTML(t) {
+  if (!String(t.note || '').trim()) return `<p class="muted">${editing ? 'Toque em ⋯ para escrever o texto fixo.' : 'Texto fixo vazio.'}</p>`;
+  return `<div class="note${textCls(t)}${t.quote ? ' quote' : ''}" style="${styleOf(t.xb, t.xi, t.xc)}">${md(t.note)}</div>`;
+}
+
+/** Imagem: guardada à parte (img-…), reduzida para sincronizar rápido. */
+function imageHTML(t) {
+  const img = S.pages['img-' + t.imgId]?.img;
+  if (!img || !/^data:image\/(jpeg|png|webp);base64,/.test(img)) return `<div class="imgempty">${editing ? 'Toque em ⋯ para escolher uma imagem.' : 'Sem imagem.'}</div>`;
+  return `<figure class="imgt fit-${t.ifit || 'cover'}"><img src="${img}" alt="${esc(t.cap || t.title || '')}" style="object-position:${t.ipos || 'center'}">${t.cap ? `<figcaption>${esc(t.cap)}</figcaption>` : ''}</figure>`;
+}
+async function resizeAny(file, max = 1280) {
+  const url = URL.createObjectURL(file);
+  try {
+    const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    const r = Math.min(1, max / Math.max(im.width, im.height));
+    const cv = document.createElement('canvas'); cv.width = Math.round(im.width * r); cv.height = Math.round(im.height * r);
+    cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height);
+    let q = 0.82, out = cv.toDataURL('image/jpeg', q);
+    while (out.length > 450000 && q > 0.4) { q -= 0.1; out = cv.toDataURL('image/jpeg', q); }
+    return out;
+  } finally { URL.revokeObjectURL(url); }
+}
+
+/** Humor: um por dia, 5 níveis; mês como calendário de cores ou ano em pixels. */
+const MOODS_DEFAULT = [['Péssimo', '#6f86a6'], ['Ruim', '#9b8bb4'], ['Ok', '#d9c7a3'], ['Bom', '#8fb08a'], ['Ótimo', '#e0b443']];
+let MOODS = MOODS_DEFAULT;
+function moodHTML(t, p) {
+  MOODS = S.cfg.moods?.length === 5 ? S.cfg.moods : MOODS_DEFAULT;
+  const m = S.marks.mood || {}, day = incDay(p), cur = m[day];
+  const picker = `<div class="mpick" role="group" aria-label="Humor de ${fmtShort(day)}">${MOODS.map(([l, c], i) => `<button class="mdot${cur === i + 1 ? ' on' : ''}" style="--mc:${c}" data-mood="${day}|${i + 1}" aria-label="${l}" title="${l}"></button>`).join('')}<small>${cur ? MOODS[cur - 1][0] : (day === today() ? 'Como foi hoje?' : fmtShort(day))}</small></div>`;
+  const per = t.mper || 'mes';
+  const base = ctxDate(p), off = OFF[t.id] || 0;
+  let grid = '';
+  if (per === 'mes') {
+    const first = new Date(base.getFullYear(), base.getMonth() + off, 1, 12), n = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+    const ws = S.cfg.weekStart || 0, blanks = (first.getDay() - ws + 7) % 7;
+    let cells = '';
+    for (let i = 0; i < blanks; i++) cells += '<span></span>';
+    for (let d = 1; d <= n; d++) { const k = ymd(new Date(first.getFullYear(), first.getMonth(), d, 12)), v = m[k]; cells += `<button class="mpx${k === today() ? ' now' : ''}" style="${v ? `background:${MOODS[v - 1][1]}` : ''}" data-moodpick="${k}" aria-label="${d}: ${v ? MOODS[v - 1][0] : 'sem humor'}">${d}</button>`; }
+    grid = `<div class="ch"><button class="ib sm" data-off="-1" aria-label="Mês anterior">${ICON.l}</button><span class="chl">${cap(MESES[first.getMonth()])}</span><button class="ib sm" data-off="1" aria-label="Próximo mês">${ICON.r}</button></div><div class="mgrid">${cells}</div>`;
+  } else {
+    const y = base.getFullYear() + off;
+    let cols = '';
+    for (let mo = 0; mo < 12; mo++) {
+      const n = new Date(y, mo + 1, 0).getDate();
+      let c = `<span class="ml">${MESES[mo][0].toUpperCase()}</span>`;
+      for (let d = 1; d <= 31; d++) { if (d > n) { c += '<i class="x"></i>'; continue; } const k = `${y}-${pad(mo + 1)}-${pad(d)}`, v = m[k]; c += `<i data-moodpick="${k}" style="${v ? `background:${MOODS[v - 1][1]}` : ''}" class="${k === today() ? 'now' : ''}" title="${d}/${mo + 1}"></i>`; }
+      cols += `<div class="ycol">${c}</div>`;
+    }
+    grid = `<div class="ch"><button class="ib sm" data-off="-1" aria-label="Ano anterior">${ICON.l}</button><span class="chl">${y}</span><button class="ib sm" data-off="1" aria-label="Próximo ano">${ICON.r}</button></div><div class="ypx">${cols}</div>`;
+  }
+  return picker + grid + `<div class="mleg">${MOODS.map(([l, c]) => `<span><i style="background:${c}"></i>${l}</span>`).join('')}</div>`;
+}
+
+/** Timer / Pomodoro: um por vez; continua se você trocar de página ou fechar o app. */
+let TIMER = (() => { try { return JSON.parse(localStorage.getItem('ponto:timer')) || null; } catch (e) { return null; } })();
+const saveTimer = () => { try { localStorage.setItem('ponto:timer', JSON.stringify(TIMER)); } catch (e) {} };
+const mmss = (ms) => { const s2 = Math.max(0, Math.round(ms / 1000)); return `${pad(Math.floor(s2 / 60))}:${pad(s2 % 60)}`; };
+function timerLeft(tid) { if (!TIMER || TIMER.tid !== tid) return null; return TIMER.running ? TIMER.end - Date.now() : TIMER.left; }
+function timerHTML(t) {
+  const foco = +t.foco || 25, pausa = +t.pausa || 5;
+  const mine = TIMER && TIMER.tid === t.id, mode = mine ? TIMER.mode : 'foco';
+  const dur = (mode === 'foco' ? foco : pausa) * 60000, left = mine ? timerLeft(t.id) : dur;
+  const pct = Math.min(1, Math.max(0, 1 - left / dur));
+  const done = S.marks.pomo?.[today()] || 0;
+  return `<div class="tmr" data-timer="${t.id}" data-dur="${dur}">
+    <div class="tring"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="44" fill="none" stroke="var(--line)" stroke-width="3"/><circle class="tarc" cx="50" cy="50" r="44" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" pathLength="100" stroke-dasharray="100" stroke-dashoffset="${100 - pct * 100}" transform="rotate(-90 50 50)"/></svg>
+      <div class="tin"><small>${mode === 'foco' ? 'Foco' : 'Pausa'}</small><b class="tleft">${mmss(left)}</b></div></div>
+    <div class="tbtns">${mine && TIMER.running ? '<button class="btn" data-tm="pause">Pausar</button>' : `<button class="btn prim" data-tm="start">${mine && TIMER.left < dur ? 'Continuar' : 'Começar'}</button>`}
+      <button class="lk" data-tm="reset">zerar</button><button class="lk" data-tm="swap">${mode === 'foco' ? 'pausa' : 'foco'}</button></div>
+    <small class="muted">${done} ${done === 1 ? 'foco concluído' : 'focos concluídos'} hoje</small></div>`;
+}
+function tickTimers() {
+  if (!TIMER) return;
+  if (TIMER.running && TIMER.end <= Date.now()) {
+    const t0 = TIMER; TIMER = { ...t0, running: false, left: 0 };
+    if (t0.mode === 'foco') {
+      S.marks.pomo = { ...(S.marks.pomo || {}), [today()]: (S.marks.pomo?.[today()] || 0) + 1 };
+      if (t0.cnt) { const m = ((S.marks.c ||= {})[t0.cnt] ||= {}); m[today()] = (m[today()] || 0) + 1; }
+      saveMarks();
+    }
+    saveTimer(); beep(); navigator.vibrate?.([200, 100, 200]);
+    toast(t0.mode === 'foco' ? 'Foco concluído. Hora da pausa.' : 'Pausa acabou.');
+    if (R.view === 'page') render();
+    return;
+  }
+  const el = view.querySelector(`[data-timer="${TIMER.tid}"]`);
+  if (!el) return;
+  const left = timerLeft(TIMER.tid), dur = +el.dataset.dur;
+  el.querySelector('.tleft').textContent = mmss(left);
+  el.querySelector('.tarc').setAttribute('stroke-dashoffset', String(100 - Math.min(1, Math.max(0, 1 - left / dur)) * 100));
+}
+setInterval(tickTimers, 1000);
+function beep() { try { const a = new (window.AudioContext || window.webkitAudioContext)(); [0, 0.35].forEach((d) => { const o = a.createOscillator(), g = a.createGain(); o.frequency.value = 880; o.connect(g); g.connect(a.destination); g.gain.setValueAtTime(0.0001, a.currentTime + d); g.gain.exponentialRampToValueAtTime(0.2, a.currentTime + d + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, a.currentTime + d + 0.25); o.start(a.currentTime + d); o.stop(a.currentTime + d + 0.3); }); } catch (e) {} }
+function timerAction(t, act) {
+  const foco = (+t.foco || 25) * 60000, pausa = (+t.pausa || 5) * 60000;
+  const mine = TIMER && TIMER.tid === t.id;
+  const dur = (m) => (m === 'foco' ? foco : pausa);
+  if (act === 'start') { const mode = mine ? TIMER.mode : 'foco'; const left = mine && TIMER.left > 0 ? TIMER.left : dur(mode); TIMER = { tid: t.id, mode, running: true, end: Date.now() + left, left, cnt: t.tcnt || '' }; }
+  else if (act === 'pause' && mine) TIMER = { ...TIMER, running: false, left: TIMER.end - Date.now() };
+  else if (act === 'reset') TIMER = { tid: t.id, mode: mine ? TIMER.mode : 'foco', running: false, left: dur(mine ? TIMER.mode : 'foco'), cnt: t.tcnt || '' };
+  else if (act === 'swap') { const mode = mine && TIMER.mode === 'pausa' ? 'foco' : 'pausa'; TIMER = { tid: t.id, mode, running: false, left: dur(mode), cnt: t.tcnt || '' }; }
+  saveTimer();
+}
+
 /** Chave do período do contador: total, por dia, semana ou mês (pela data da página). */
-function cntKey(per, d) {
-  if (per === 'dia') return ymd(d);
-  if (per === 'semana') return 'w' + ymd(weekStartOf(d));
-  if (per === 'mes') return 'm' + ymd(d).slice(0, 7);
-  return 'all';
+// ---------- períodos ----------
+/** Intervalo [início, fim] (yyyy-mm-dd) de um período em torno da data d. */
+function rangeOf(per, d) {
+  if (per === 'dia') return [ymd(d), ymd(d)];
+  if (per === 'semana') { const a = weekStartOf(d); return [ymd(a), ymd(addDays(a, 6))]; }
+  if (per === 'mes') return [ymd(new Date(d.getFullYear(), d.getMonth(), 1, 12)), ymd(new Date(d.getFullYear(), d.getMonth() + 1, 0, 12))];
+  if (per === 'ano') return [d.getFullYear() + '-01-01', d.getFullYear() + '-12-31'];
+  return ['0000-00-00', '9999-12-31'];
+}
+/** Período da própria página (dia, semana, mês, ano); folhas usam hoje. */
+function pageRange(p) {
+  if (p.kind === 'd') return [p.key, p.key];
+  if (p.kind === 'w') return [p.key, ymd(addDays(parse(p.key), 6))];
+  if (p.kind === 'm') return rangeOf('mes', parse(p.key + '-01'));
+  if (p.kind === 'y') return [p.key + '-01-01', p.key + '-12-31'];
+  return [today(), today()];
+}
+/** Dia em que um +1 entra: hoje, se hoje está no período da página; senão o primeiro dia dela. */
+function incDay(p) { const [a, b] = pageRange(p), t = today(); return t >= a && t <= b ? t : a; }
+const daysIn = (a, b) => Math.round((parse(b) - parse(a)) / 864e5) + 1;
+
+// ---------- contadores: cada +1 fica guardado no dia; a grade mostra o dia ou a soma ----------
+const AGG = { dia: 'hoje', semana: 'nesta semana', mes: 'neste mês', ano: 'neste ano', sempre: 'no total' };
+function cntSum(cid, per, d) {
+  const m = S.marks.c?.[cid] || {};
+  const [a, b] = rangeOf(per, d);
+  let n = 0;
+  for (const [k, v] of Object.entries(m)) {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(k)) { if (k >= a && k <= b) n += v; continue; }
+    // contagens antigas (guardadas por semana/mês/total)
+    if (k === 'all') { if (per === 'sempre') n += v; }
+    else if (k[0] === 'w') { const ws = k.slice(1); if ((per === 'semana' && ws === a) || (per === 'mes' && ws.slice(0, 7) === a.slice(0, 7)) || (per === 'ano' && ws.slice(0, 4) === a.slice(0, 4)) || per === 'sempre') n += v; }
+    else if (k[0] === 'm') { const ym = k.slice(1); if ((per === 'mes' && ym === a.slice(0, 7)) || (per === 'ano' && ym.slice(0, 4) === a.slice(0, 4)) || per === 'sempre') n += v; }
+  }
+  return n;
+}
+function cntHist(cid, per, d) {
+  if (per === 'sempre' || per === 'ano') per = 'mes';
+  const out = [];
+  for (let i = 6; i >= 0; i--) {
+    const x = per === 'dia' ? addDays(d, -i) : per === 'semana' ? addDays(d, -7 * i) : new Date(d.getFullYear(), d.getMonth() - i, 15, 12);
+    out.push(cntSum(cid, per, x));
+  }
+  return out;
 }
 function counterHTML(t, p) {
-  const per = t.cper || 'sempre', key = cntKey(per, ctxDate(p));
+  const per = { sempre: 'sempre', dia: 'dia', semana: 'semana', mes: 'mes', ano: 'ano' }[t.cper] || 'sempre';
+  const d = parse(incDay(p));
   const cs = (t.counters || []).map((id) => (S.cfg.counters || []).find((c) => c.id === id)).filter(Boolean);
   if (!cs.length) return `<p class="muted">Nenhum contador nesta grade. ${editing ? 'Toque em ⋯ para escolher.' : 'Toque no lápis para escolher.'}</p>`;
-  const lbl = { sempre: '', dia: 'hoje', semana: 'nesta semana', mes: 'neste mês' }[per];
   return `<div class="cnts">${cs.map((c) => {
-    const n = S.marks.c?.[c.id]?.[key] || 0, goal = +c.goal || 0;
+    const n = cntSum(c.id, per, d), goal = +c.goal || 0;
+    let sub = AGG[per];
+    if (t.cavg && per !== 'dia') { const [a, b] = rangeOf(per, d); const end = b > today() ? today() : b; const days = per === 'sempre' ? null : Math.max(1, daysIn(a, end)); if (days) sub += ` · ${(n / days).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}/dia`; }
+    const hist = t.chist ? cntHist(c.id, per, d) : null, mx = hist ? Math.max(1, ...hist) : 1;
     return `<div class="cn"><div class="cnh">${svg(c.shape, c.color, goal ? n >= goal : n > 0, 14)}<span>${esc(c.name)}</span></div>
       <div class="cnr"><button class="ib sm cnb" data-cnt="${c.id}|-1" aria-label="Menos um">−</button><b>${n}</b><button class="ib sm cnb" data-cnt="${c.id}|1" aria-label="Mais um">+</button></div>
-      <small>${goal ? `de ${goal}` : ''}${goal && lbl ? ' ' : ''}${lbl}</small></div>`;
+      ${goal ? `<span class="cbar"><i style="width:${Math.min(100, (n / goal) * 100)}%;background:${inkify(c.color) === 'currentColor' ? 'var(--ink)' : c.color}"></i></span>` : ''}
+      <small>${goal ? `${n} de ${goal} · ` : ''}${sub}</small>
+      ${hist ? `<span class="spark" aria-label="Últimos períodos: ${hist.join(', ')}">${hist.map((v, i) => `<i style="height:${Math.max(6, (v / mx) * 100)}%;${i === 6 ? `background:${inkify(c.color) === 'currentColor' ? 'var(--ink)' : c.color}` : ''}" title="${v}"></i>`).join('')}</span>` : ''}</div>`;
   }).join('')}</div>`;
 }
+
+// ---------- resumo: tarefas, hábitos, contadores e humor de um período ----------
+function resumoHTML(t, p) {
+  const per = t.rper || ({ d: 'dia', w: 'semana', m: 'mes', y: 'ano' }[p.kind] || 'semana');
+  const d = parse(incDay(p)), [a, b] = rangeOf(per, d);
+  const sh = t.rshow || {};
+  const end = b > today() ? today() : b, elapsed = end >= a ? daysIn(a, end) : 0;
+  let html = `<p class="rsper">${{ dia: 'Hoje', semana: 'Esta semana', mes: 'Este mês', ano: 'Este ano' }[per]} · ${fmtShort(a)}${a !== b ? ' a ' + fmtShort(b) : ''}</p>`;
+  if (sh.tarefas !== false) {
+    let tot = 0, done = 0; const byCat = {};
+    for (const pg of Object.values(S.pages)) {
+      if (!pg || pg.del || pg.kind !== 'd' || pg.key < a || pg.key > b) continue;
+      for (const tl of pg.tiles) if (tl.type === 'lista' && !tl.link) for (const it of tl.items) {
+        if (catOf(it.cat).fix) continue;
+        tot++; if (it.done) done++;
+        const k = (byCat[it.cat] ||= [0, 0]); k[1]++; if (it.done) k[0]++;
+      }
+    }
+    html += `<div class="rs"><div class="rsh"><span>Tarefas</span><b>${done}<small>/${tot}</small></b></div><span class="cbar"><i style="width:${tot ? (done / tot) * 100 : 0}%"></i></span>
+      ${Object.entries(byCat).map(([cid, [x, y]]) => { const c = catOf(cid); return `<span class="rsc">${svg(c.shape, c.color, x === y, 13)}${esc(c.name)} <b>${x}/${y}</b></span>`; }).join('')}</div>`;
+  }
+  if (sh.habitos !== false && S.cfg.habits.length) {
+    html += `<div class="rs"><div class="rsh"><span>Hábitos</span></div>${S.cfg.habits.map((h) => {
+      const m = S.marks.m[h.id] || {}; const n = Object.keys(m).filter((k) => k >= a && k <= b).length;
+      return `<div class="rsr">${svg(h.shape, h.color, n > 0, 13)}<span>${esc(h.name)}</span><span class="cbar sm"><i style="width:${elapsed ? Math.min(100, (n / elapsed) * 100) : 0}%;background:${h.color}"></i></span><b>${n}${elapsed ? `<small>/${elapsed}</small>` : ''}</b></div>`;
+    }).join('')}</div>`;
+  }
+  if (sh.contadores !== false && (S.cfg.counters || []).length) {
+    html += `<div class="rs"><div class="rsh"><span>Contadores</span></div>${S.cfg.counters.map((c) => `<div class="rsr">${svg(c.shape, c.color, true, 13)}<span>${esc(c.name)}</span><b>${cntSum(c.id, per, d)}</b></div>`).join('')}</div>`;
+  }
+  if (sh.humor !== false) {
+    const ms = Object.entries(S.marks.mood || {}).filter(([k]) => k >= a && k <= b).map(([, v]) => v);
+    if (ms.length) { const avg = ms.reduce((x, y) => x + y, 0) / ms.length; const L = MOODS[Math.round(avg) - 1]; html += `<div class="rs"><div class="rsh"><span>Humor</span><b class="moodb" style="background:${L[1]}" title="${L[0]}"></b></div><p class="muted">${L[0]} em média · ${ms.length} ${ms.length === 1 ? 'dia' : 'dias'}</p></div>`; }
+  }
+  return html;
+}
+
 function clockHTML(t) {
   if (t.clk === 'digital') return `<div class="clk dig" data-clock data-sec="${t.sec ? 1 : 0}"><b class="ct"></b><span class="cdt"></span></div>`;
   let ticks = '';
@@ -516,7 +742,8 @@ function countHTML(t) {
   if (!isDate(t.date)) return `<p class="muted">Escolha a data em ${editing ? '⋯' : 'editar › ⋯'}.</p>`;
   const days = Math.round((parse(t.date) - parse(today())) / 864e5);
   const txt = days > 1 ? 'dias' : days === 1 ? 'dia' : days === 0 ? 'é hoje' : days === -1 ? 'dia atrás' : 'dias atrás';
-  return `<div class="cnt"><b>${days === 0 ? '✦' : Math.abs(days)}</b><span>${txt}${t.showTitle || !t.title ? '' : ' · ' + esc(t.title)}</span><small>${(() => { const d = parse(t.date); return `${d.getDate()} ${MESES[d.getMonth()].slice(0, 3)} ${d.getFullYear()}`; })()}</small></div>`;
+  const prog = isDate(t.from) && t.from < t.date ? Math.min(1, Math.max(0, (parse(today()) - parse(t.from)) / (parse(t.date) - parse(t.from)))) : null;
+  return `<div class="cnt"><b>${days === 0 ? '✦' : Math.abs(days)}</b>${prog != null ? `<span class="cbar"><i style="width:${prog * 100}%"></i></span><small>${Math.round(prog * 100)}% do caminho</small>` : ''}<span>${txt}${t.showTitle || !t.title ? '' : ' · ' + esc(t.title)}</span><small>${(() => { const d = parse(t.date); return `${d.getDate()} ${MESES[d.getMonth()].slice(0, 3)} ${d.getFullYear()}`; })()}</small></div>`;
 }
 
 // ---------------- casa e cadernos ----------------
@@ -588,11 +815,20 @@ function rulesHTML(c) {
     if (pr?.type === 'opcao') return opt([['', ''], ...String(pr.options || '').split(',').map((o) => o.trim()).filter(Boolean).map((o) => [o, o])]);
     return `<input data-rav value="${esc(r.av || '')}" placeholder="valor" aria-label="Valor no Ponto">`;
   };
-  return `<p class="lab">Template ao criar (quando nenhuma regra escolher outro)</p>${tplSel('data-tpldef', c.tplDefault)}
+  const colSel = (v) => names.length
+    ? `<select data-mprop aria-label="Coluna do Notion"><option value="">coluna do Notion…</option>${names.filter((x) => c.schema[x] !== 'title').map((x) => `<option value="${esc(x)}"${v === x ? ' selected' : ''}>${esc(x)} · ${esc(c.schema[x])}</option>`).join('')}</select>`
+    : `<input data-mprop value="${esc(v || '')}" placeholder="Coluna do Notion" aria-label="Coluna do Notion">`;
+  return `<p class="lab">Propriedades casadas</p>
+    <p class="muted">Cada campo do Ponto fica ligado a uma coluna do Notion: muda aqui, muda lá (e ao trazer, o contrário).</p>
+    ${(c.map || []).map((mp) => `<div class="rule" data-map="${mp.id}"><div class="rl"><select data-mf aria-label="Campo do Ponto">${NT.MAP_FIELDS().map(([v, l]) => `<option value="${esc(v)}"${mp.f === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select><span class="muted">⇄</span>${colSel(mp.prop)}</div>
+      <div class="rl">${seg('mdir', mp.dir || 'both', [['both', '↔ Os dois'], ['out', '→ Ao enviar'], ['in', '← Ao trazer']])}<button class="ib sm" data-mdel aria-label="Desfazer">×</button></div></div>`).join('')}
+    <div class="chips"><button data-mnew>+ Casar propriedade</button></div>
+    <p class="lab">Template ao criar (quando nenhuma regra escolher outro)</p>${tplSel('data-tpldef', c.tplDefault)}
     <p class="lab">Regras</p>
     ${c.rules.map((r) => `<div class="rule" data-rule="${r.id}">
     <div class="rl"><span class="rk">No Ponto</span><select data-rf aria-label="Campo no Ponto">${fields.map(([v, l]) => `<option value="${esc(v)}"${r.f === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>${av(r)}</div>
-    <div class="rl"><span class="rk">No Notion</span><input data-rprop list="np-${c.id}" value="${esc(r.prop || '')}" placeholder="Propriedade (opcional)" aria-label="Propriedade no Notion"><input data-rval value="${esc(r.val || '')}" placeholder="Valor ou fórmula" aria-label="Valor no Notion"></div>
+    <div class="rl"><span class="rk">No Notion</span><input data-rprop list="np-${c.id}" value="${esc(r.prop || '')}" placeholder="Propriedade (opcional)" aria-label="Propriedade no Notion"><input data-rval value="${esc(r.val || '')}" placeholder="Valor ou fórmula: digite {" aria-label="Valor no Notion" autocomplete="off" spellcheck="false"></div>
+    <div class="fhelp" hidden></div>
     ${r.dir !== 'in' ? `<div class="rl"><span class="rk">Template</span>${tplSel('data-rtpl', r.tpl)}</div>` : ''}
     <div class="rl">${seg('rdir', r.dir || 'both', [['both', '↔ Os dois'], ['out', '→ Ao enviar'], ['in', '← Ao trazer']])}<button class="ib sm" data-rdel aria-label="Apagar regra">×</button></div></div>`).join('')}
     <datalist id="np-${c.id}">${names.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
@@ -647,6 +883,7 @@ function settingsHTML() {
   <section class="set"><h2>Ao abrir o app</h2><select data-home aria-label="Página inicial">${homeOpts.map(([v, l]) => `<option value="${esc(v)}"${S.cfg.home === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></section>
   <section class="set"><h2>Símbolos</h2><p class="muted">Vazado é a fazer; preenchido é feito. Toque no símbolo ou na cor para trocar.</p>${editorRows('cats')}<button class="lk" data-newcat>+ novo símbolo</button></section>
   <section class="set"><h2>Hábitos</h2>${editorRows('habits')}<button class="lk" data-newhab>+ novo hábito</button></section>
+  <section class="set"><h2>Humor</h2><p class="muted">Os 5 níveis da grade de humor, do pior para o melhor.</p>${(S.cfg.moods?.length === 5 ? S.cfg.moods : MOODS_DEFAULT).map(([l, c], i) => `<div class="er" data-moodrow="${i}"><button class="swb" data-moodcolor style="background:${c}" aria-label="Cor"></button><input data-moodname value="${esc(l)}" aria-label="Nome do humor ${i + 1}"></div>`).join('')}</section>
   <section class="set"><h2>Contadores</h2><p class="muted">Para contar quantas vezes você fez algo. Coloque numa grade do tipo Contador.</p>${editorRows('counters')}<button class="lk" data-newcnt>+ novo contador</button></section>
   <section class="set"><h2>Propriedades das tarefas</h2><p class="muted">Sempre existem: prazo, criada em, concluída em e notas. Crie outras aqui.</p>${props}<button class="lk" data-newprop>+ nova propriedade</button></section>
   <section class="set"><h2>Modelos</h2><div class="chips"><a class="btn" href="#modelo/dia">Dia</a><a class="btn" href="#modelo/semana">Semana</a><a class="btn" href="#modelo/mes">Mês</a><a class="btn" href="#modelo/ano">Ano</a></div><p class="muted">Mudar um modelo vale do período atual para frente; dias, semanas, meses e anos que já passaram ficam como estavam.</p>
@@ -684,7 +921,8 @@ function closeSheet() {
 const seg = (attr, cur, opts) => `<div class="seg">${opts.map(([v, l]) => `<button data-${attr}="${v}" aria-pressed="${String(cur) === String(v)}">${l}</button>`).join('')}</div>`;
 const swatches = (key, curV) => `<div class="sws"><button class="sw none" data-col="${key}|" aria-pressed="${!curV}" aria-label="Padrão"></button>${COLORS.map(([c, n]) => `<button class="sw" style="background:${c}" data-col="${key}|${c}" aria-pressed="${curV === c}" aria-label="${n}"></button>`).join('')}</div>`;
 
-const TYPE_NAME = { lista: 'lista', texto: 'texto', mes: 'mês', semana: 'semana', habitos: 'hábitos', contador: 'contador', relogio: 'relógio', contagem: 'contagem' };
+const TYPES = [['lista', 'Lista'], ['texto', 'Texto para escrever'], ['nota', 'Texto fixo'], ['imagem', 'Imagem'], ['mes', 'Calendário do mês'], ['semana', 'Semana'], ['habitos', 'Hábitos'], ['contador', 'Contador'], ['humor', 'Humor'], ['resumo', 'Resumo'], ['timer', 'Timer / Pomodoro'], ['relogio', 'Relógio'], ['contagem', 'Contagem regressiva']];
+const TYPE_NAME = { lista: 'lista', texto: 'texto', nota: 'texto fixo', imagem: 'imagem', mes: 'mês', semana: 'semana', habitos: 'hábitos', contador: 'contador', humor: 'humor', resumo: 'resumo', timer: 'timer', relogio: 'relógio', contagem: 'contagem' };
 function pageName(p) {
   if (p.kind === 'p') { const b = S.cfg.books.find((x) => x.sheets.includes(p.id)); return (b ? b.name + ' › ' : '') + (p.title || 'Sem título'); }
   if (p.kind === 'd') { const d = parse(p.key); return `Dia ${d.getDate()}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`; }
@@ -701,7 +939,7 @@ function linkOptions(p, t) {
     .slice(0, 120);
   const cur2 = t.link ? t.link.pg + '|' + t.link.tile : '';
   return pages.map((pg) => {
-    const opts = pg.tiles.filter((x) => !x.link && ['lista', 'texto', 'contador', 'habitos'].includes(x.type))
+    const opts = pg.tiles.filter((x) => !x.link && ['lista', 'texto', 'nota', 'imagem', 'contador', 'habitos', 'humor'].includes(x.type))
       .map((x) => `<option value="${esc(pg.id + '|' + x.id)}"${cur2 === pg.id + '|' + x.id ? ' selected' : ''}>${esc((x.title || TYPE_NAME[x.type]) + ' (' + TYPE_NAME[x.type] + ')')}</option>`).join('');
     return opts ? `<optgroup label="${esc(pageName(pg))}">${opts}</optgroup>` : '';
   }).join('');
@@ -716,8 +954,13 @@ function tileSheet(tid) {
     <p class="lab">Ligar a uma grade de outra página</p>
     <select data-tlink aria-label="Grade ligada"><option value="">Não ligada (conteúdo próprio)</option>${linkOptions(p, t)}</select>
     <p class="muted">${t.link ? 'Esta grade mostra e edita o conteúdo da original: o que mudar aqui muda lá. Tamanho e título continuam desta página.' : 'Ligada, ela mostra a mesma lista, texto ou contador de outra página, e tudo que você muda vale para as duas.'}</p>
-    ${t.link ? '' : `<p class="lab">Tipo</p>${seg('type', t.type, [['lista', 'Lista'], ['texto', 'Texto'], ['mes', 'Mês'], ['semana', 'Semana'], ['habitos', 'Hábitos'], ['contador', 'Contador'], ['relogio', 'Relógio'], ['contagem', 'Contagem']])}`}
-    ${t.type === 'contador' && !t.link ? `<p class="lab">Contar</p>${seg('cper', t.cper || 'sempre', [['sempre', 'No total'], ['dia', 'Por dia'], ['semana', 'Por semana'], ['mes', 'Por mês']])}
+    ${t.link ? '' : `<p class="lab">Tipo</p><div class="chips types">${TYPES.map(([v, l]) => `<button data-type="${v}" aria-pressed="${t.type === v}">${l}</button>`).join('')}</div>`}
+    ${t.type === 'resumo' ? `<p class="lab">Período</p>${seg('rper', t.rper || '', [['', 'O da página'], ['dia', 'Dia'], ['semana', 'Semana'], ['mes', 'Mês'], ['ano', 'Ano']])}
+      <p class="lab">Mostrar</p><div class="chips">${[['tarefas', 'Tarefas'], ['habitos', 'Hábitos'], ['contadores', 'Contadores'], ['humor', 'Humor']].map(([k, l]) => `<button data-rshow="${k}" aria-pressed="${(t.rshow || {})[k] !== false}">${l}</button>`).join('')}</div>` : ''}
+    ${t.type === 'contador' ? `<p class="lab">Mostrar</p>${seg('cper', t.cper || 'sempre', [['dia', 'Do dia'], ['semana', 'Soma da semana'], ['mes', 'Soma do mês'], ['ano', 'Soma do ano'], ['sempre', 'Total']])}
+      <p class="muted">Cada +1 fica guardado no dia. Ponha o mesmo contador "do dia" no modelo do dia e "soma da semana" na página da semana.</p>
+      <div class="row">${seg('cavg', t.cavg ? 1 : 0, [[0, 'Sem média'], [1, 'Média por dia']])}${seg('chist', t.chist ? 1 : 0, [[0, 'Sem histórico'], [1, 'Histórico']])}</div>` : ''}
+    ${t.type === 'contador' && !t.link ? `
       <p class="lab">Contadores nesta grade</p><div class="chips">${(S.cfg.counters || []).map((c) => `<button data-cntt="${c.id}" aria-pressed="${(t.counters || []).includes(c.id)}">${svg(c.shape, c.color, (t.counters || []).includes(c.id), 14)} ${esc(c.name)}</button>`).join('')}</div>
       <div class="row"><input class="grow" data-nc placeholder="Novo contador (ex.: copos de água)" aria-label="Novo contador"><input data-ncg inputmode="numeric" placeholder="meta" aria-label="Meta" style="width:80px;flex:none"><button class="btn" data-newc>Criar</button></div>` : ''}
     ${t.type === 'lista' && !t.link ? `<p class="lab">Estilo da lista</p>${seg('ls', t.ls || 'simbolos', [['simbolos', 'Símbolos'], ['check', 'Caixinha'], ['bullets', 'Marcadores'], ['numeros', 'Números']])}
@@ -736,12 +979,26 @@ function tileSheet(tid) {
         ${filtered(t) ? '<button class="lk" data-fclear>limpar filtro</button>' : ''}
       </details>` : ''}
     ${t.type === 'relogio' ? `<p class="lab">Relógio</p><div class="row">${seg('clk', t.clk || 'analogico', [['analogico', 'Analógico'], ['digital', 'Digital']])}${seg('sec', t.sec ? 1 : 0, [[0, 'Sem segundos'], [1, 'Com segundos']])}</div>` : ''}
-    ${t.type === 'contagem' ? `<label class="f">Contar até<input type="date" data-cdate value="${esc(t.date || '')}"></label>` : ''}
+    ${t.type === 'contagem' ? `<div class="row"><label class="f grow">Contar até<input type="date" data-cdate value="${esc(t.date || '')}"></label><label class="f grow">Desde (para a barra de progresso)<input type="date" data-cfrom value="${esc(t.from || '')}"></label></div>` : ''}
+    ${t.type === 'nota' ? `<label class="f">Texto fixo<textarea data-note rows="6" placeholder="Escreva aqui. **negrito**, *itálico*, # título, - lista, > citação">${esc(t.note || '')}</textarea></label>
+      <div class="row">${seg('quote', t.quote ? 1 : 0, [[0, 'Normal'], [1, 'Citação']])}</div>` : ''}
+    ${t.type === 'imagem' ? `<div class="chips"><label class="btn">${S.pages['img-' + t.imgId]?.img ? 'Trocar imagem' : 'Escolher imagem'}<input type="file" accept="image/*" data-timg hidden></label>${S.pages['img-' + t.imgId]?.img ? '<button data-timgdel>Remover</button>' : ''}</div>
+      <p class="lab">Encaixe</p>${seg('ifit', t.ifit || 'cover', [['cover', 'Preencher a grade'], ['contain', 'Mostrar inteira']])}
+      ${(t.ifit || 'cover') === 'cover' ? `<p class="lab">Foco</p>${seg('ipos', t.ipos || 'center', [['top', 'Em cima'], ['center', 'No meio'], ['bottom', 'Embaixo']])}` : ''}
+      <label class="f">Legenda<input data-icap value="${esc(t.cap || '')}" placeholder="opcional"></label>` : ''}
+    ${t.type === 'humor' ? `<p class="lab">Mostrar</p>${seg('mper', t.mper || 'mes', [['mes', 'Mês'], ['ano', 'Ano em pixels']])}<p class="muted">Cores e nomes dos humores: Ajustes › Humor.</p>` : ''}
+    ${t.type === 'timer' ? `<div class="row"><label class="f grow">Foco (min)<input data-foco inputmode="numeric" value="${esc(t.foco || 25)}"></label><label class="f grow">Pausa (min)<input data-pausa inputmode="numeric" value="${esc(t.pausa || 5)}"></label></div>
+      ${(S.cfg.counters || []).length ? `<label class="f">Ao terminar um foco, somar 1 em<select data-tcnt><option value="">nenhum contador</option>${S.cfg.counters.map((c) => `<option value="${c.id}"${t.tcnt === c.id ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>` : ''}` : ''}
+    ${t.type === 'mes' ? `<p class="lab">Em cada dia</p>${seg('calshow', t.calShow || 'simbolos', [['simbolos', 'Símbolos'], ['texto', 'Texto das tarefas'], ['nada', 'Só o número']])}
+      <p class="lab">Colorir os dias por</p><select data-calheat aria-label="Colorir dias"><option value="">nada</option><option value="humor"${t.calHeat === 'humor' ? ' selected' : ''}>humor</option>${S.cfg.habits.map((h) => `<option value="${h.id}"${t.calHeat === h.id ? ' selected' : ''}>hábito: ${esc(h.name)}</option>`).join('')}</select>` : ''}
+    ${t.type === 'habitos' ? `<div class="row">${seg('hstreak', t.hstreak === false ? 0 : 1, [[1, 'Mostrar sequência'], [0, 'Sem sequência']])}</div>` : ''}
     <p class="lab">Largura</p>${seg('w', t.w || 6, [[2, '1/3'], [3, '1/2'], [4, '2/3'], [6, 'Inteira']])}
     <p class="lab">Altura</p>${seg('h', t.h || 0, [[0, 'Cresce com o conteúdo'], [2, 'P'], [3, 'M'], [5, 'G'], [8, 'GG']])}
     ${t.h ? `<p class="lab">Quando o conteúdo passar do tamanho</p>${seg('ov', t.ov || 'rola', [['cresce', 'A grade cresce'], ['rola', 'Rolar dentro da grade'], ['ampliar', 'Tocar para ampliar']])}
       <p class="muted">${{ cresce: 'O tamanho escolhido vira o mínimo; a página fica mais comprida se precisar.', rola: 'A grade mantém a proporção e você rola dentro dela.', ampliar: 'A grade mantém a proporção; um ícone discreto no canto abre ela inteira.' }[t.ov || 'rola']}</p>` : '<p class="muted">A grade vai crescendo e você rola a página.</p>'}
-    ${t.type === 'lista' || t.type === 'texto' ? `<p class="lab">Texto</p><div class="row"><div class="seg"><button data-fmt="xb" aria-pressed="${!!t.xb}"><b>N</b></button><button data-fmt="xi" aria-pressed="${!!t.xi}"><i>I</i></button></div></div>${swatches('xc', t.xc)}` : ''}
+    ${t.type === 'texto' || t.type === 'nota' ? `<p class="lab">Aparência do texto</p><div class="row">${seg('xs', t.xs || 'm', [['p', 'P'], ['m', 'M'], ['g', 'G'], ['gg', 'GG']])}${seg('xa', t.xa || 'esq', [['esq', 'Esquerda'], ['centro', 'Centro'], ['dir', 'Direita']])}</div>
+      <div class="row">${seg('xf', t.xf || 'sans', [['sans', 'Normal'], ['serif', '<span class="serif">Serifada</span>']])}${t.type === 'texto' ? seg('xl', t.xl || '', [['', 'Liso'], ['pautado', 'Pautado'], ['pontilhado', 'Pontilhado'], ['quadriculado', 'Quadriculado']]) : ''}</div>` : ''}
+    ${['lista', 'texto', 'nota'].includes(t.type) ? `<p class="lab">Texto</p><div class="row"><div class="seg"><button data-fmt="xb" aria-pressed="${!!t.xb}"><b>N</b></button><button data-fmt="xi" aria-pressed="${!!t.xi}"><i>I</i></button></div></div>${swatches('xc', t.xc)}` : ''}
     ${t.type === 'habitos' ? `<p class="lab">Período</p>${seg('per', t.period || 'mes', [['mes', 'Mensal'], ['semana', 'Semanal']])}
       <p class="lab">Hábitos nesta grade</p><div class="chips">${S.cfg.habits.map((h) => `<button data-habt="${h.id}" aria-pressed="${(t.habits || []).includes(h.id)}">${svg(h.shape, h.color, (t.habits || []).includes(h.id), 14)} ${esc(h.name)}</button>`).join('')}</div>
       <div class="row"><input class="grow" data-nh placeholder="Novo hábito" aria-label="Novo hábito"><button class="btn" data-newh>Criar</button></div>` : ''}
@@ -757,6 +1014,7 @@ function tileSheet(tid) {
         if (t.type === 'texto' && t.text == null) t.text = '';
         if (t.type === 'habitos') { t.habits ||= S.cfg.habits.map((h) => h.id); t.period ||= 'mes'; }
         if (t.type === 'contador') { t.counters ||= (S.cfg.counters || []).map((c) => c.id); t.cper ||= 'sempre'; }
+        if (t.type === 'nota' && t.note == null) t.note = t.text || '';
       } else if (d.w) t.w = +d.w;
       else if (d.h) t.h = +d.h;
       else if (d.ov) t.ov = d.ov;
@@ -776,6 +1034,21 @@ function tileSheet(tid) {
       else if (d.clk) t.clk = d.clk;
       else if (d.sec) t.sec = d.sec === '1';
       else if (d.cper) t.cper = d.cper;
+      else if (d.cavg) t.cavg = d.cavg === '1';
+      else if (d.quote) t.quote = d.quote === '1';
+      else if (d.ifit) t.ifit = d.ifit;
+      else if (d.ipos) t.ipos = d.ipos;
+      else if (d.mper) t.mper = d.mper;
+      else if (d.calshow) t.calShow = d.calshow;
+      else if (d.hstreak) t.hstreak = d.hstreak === '1';
+      else if (d.xs) t.xs = d.xs;
+      else if (d.xa) t.xa = d.xa;
+      else if (d.xf) t.xf = d.xf;
+      else if (d.xl != null) t.xl = d.xl;
+      else if ('timgdel' in d) { const pg = S.pages['img-' + t.imgId]; if (pg) { pg.img = ''; savePage(pg); } }
+      else if (d.chist) t.chist = d.chist === '1';
+      else if (d.rper != null) t.rper = d.rper;
+      else if (d.rshow) { t.rshow ||= {}; t.rshow[d.rshow] = t.rshow[d.rshow] === false; }
       else if (d.cntt) { t.counters ||= []; const i = t.counters.indexOf(d.cntt); i >= 0 ? t.counters.splice(i, 1) : t.counters.push(d.cntt); }
       else if ('newc' in d) {
         const inp = $('[data-nc]', SHEET.bg), name = inp.value.trim();
@@ -810,9 +1083,21 @@ function tileSheet(tid) {
     input(e) {
       if (e.target.matches('[data-ttl]')) { t.title = e.target.value; commitSoon(p); renderSoon(); }
       else if (e.target.matches('[data-cdate]')) { t.date = e.target.value; commit(p); render(); }
+      else if (e.target.matches('[data-note]')) { t.note = e.target.value; commitSoon(p); renderSoon(); }
+      else if (e.target.matches('[data-icap]')) { t.cap = e.target.value; commitSoon(p); renderSoon(); }
+      else if (e.target.matches('[data-cfrom]')) { t.from = e.target.value; commit(p); render(); }
+      else if (e.target.matches('[data-foco]')) { t.foco = e.target.value.replace(/\D/g, '').slice(0, 3); commitSoon(p); renderSoon(); }
+      else if (e.target.matches('[data-pausa]')) { t.pausa = e.target.value.replace(/\D/g, '').slice(0, 3); commitSoon(p); renderSoon(); }
       else if (e.target.matches('[data-fq]')) { (t.flt ||= {}).q = e.target.value; commitSoon(p); renderSoon(); }
     },
-    change(e, redraw) {
+    async change(e, redraw) {
+      if (e.target.matches('[data-timg]') && e.target.files[0]) {
+        try { const img = await resizeAny(e.target.files[0]); t.imgId ||= uid(); savePage({ id: 'img-' + t.imgId, kind: 'img', key: t.imgId, img, tiles: [] }); commit(p); render(); redraw(); }
+        catch (err) { toast('Não consegui abrir essa imagem'); }
+        return;
+      }
+      if (e.target.matches('[data-tcnt]')) { t.tcnt = e.target.value; commit(p); return; }
+      if (e.target.matches('[data-calheat]')) { t.calHeat = e.target.value; commit(p); render(); return; }
       if (e.target.matches('[data-tlink]')) {
         const v = e.target.value;
         if (!v) { const s2 = src(t); if (s2 && confirm('Desligar? Esta grade fica com uma cópia do conteúdo atual.')) { const c = clone(s2.t); Object.assign(t, { type: c.type, items: (c.items || []).map((x) => ({ ...x, id: uid(), nid: '' })), text: c.text, counters: c.counters, cper: c.cper, habits: c.habits, period: c.period, ls: c.ls }); } delete t.link; }
@@ -932,7 +1217,10 @@ function coverSheet(b) {
     <p class="lab">Lombada</p>${seg('cvspine', c.spine ? 1 : 0, [[1, 'Com lombada'], [0, 'Sem lombada']])}
     ${c.spine ? colorField('spineColor', c.spineColor, { auto: true }) : ''}
     <p class="lab">Etiqueta para escrever</p>${seg('cvlabel', c.label || 'nenhuma', [['nenhuma', 'Nenhuma'], ['circulo', 'Círculo'], ['quadrado', 'Quadrado'], ['retangulo', 'Retângulo']])}
-    ${c.label && c.label !== 'nenhuma' ? `<label class="f">Escrito na etiqueta<input data-cvtext value="${esc(c.labelText ?? '')}" placeholder="${esc(b.name)} (o nome do caderno)"></label>
+    ${c.label && c.label !== 'nenhuma' ? `<div class="row">${seg('cvstyle', c.labelStyle || 'simples', [['cracha', 'Crachá (topo colorido)'], ['simples', 'Simples']])}</div>
+      ${c.labelStyle === 'cracha' ? `<div class="row"><label class="f grow">Topo<input data-cvtop value="${esc(c.labelTop ?? '')}" placeholder="OLÁ"></label><label class="f grow">Abaixo do topo<input data-cvsub value="${esc(c.labelSub ?? '')}" placeholder="meu nome é"></label></div>
+        <p class="lab">Cor do topo</p>${colorField('labelTopColor', c.labelTopColor || '#d23a2c')}` : ''}
+      <label class="f">Escrito na etiqueta<input data-cvtext value="${esc(c.labelText ?? '')}" placeholder="${esc(b.name)} (o nome do caderno)"></label>
       <div class="row">${seg('cvpos', c.labelPos || 'alto', [['alto', 'No alto'], ['meio', 'No meio'], ['baixo', 'Embaixo']])}</div>
       <div class="row">${seg('cvfont', c.labelFont || 'serif', [['sans', 'Normal'], ['serif', '<span class="serif">Serifada</span>']])}${seg('cvhide', c.labelHide ? 1 : 0, [[0, 'Com texto'], [1, 'Em branco']])}</div>` : ''}
     <p class="lab">Elástico</p>${seg('cvband', c.band ? 1 : 0, [[0, 'Sem elástico'], [1, 'Com elástico']])}
@@ -951,6 +1239,7 @@ function coverSheet(b) {
       else if (d.cvpos) c.labelPos = d.cvpos;
       else if (d.cvfont) c.labelFont = d.cvfont;
       else if (d.cvhide) c.labelHide = d.cvhide === '1';
+      else if (d.cvstyle) c.labelStyle = d.cvstyle;
       else if (d.cvband) c.band = d.cvband === '1';
       else if ('cvimgdel' in d) { const p = imgPage(); if (p) { p.img = ''; savePage(p); } c.kind = 'cor'; }
       else return;
@@ -959,6 +1248,8 @@ function coverSheet(b) {
     input(e, redraw) {
       if (colorEvent(e, setColor, redraw)) return;
       if (e.target.matches('[data-cvtext]')) { c.labelText = e.target.value; save(true); prev(); }
+      else if (e.target.matches('[data-cvtop]')) { c.labelTop = e.target.value; save(true); prev(); }
+      else if (e.target.matches('[data-cvsub]')) { c.labelSub = e.target.value; save(true); prev(); }
     },
     async change(e, redraw) {
       if (colorEvent(e, setColor, redraw)) return;
@@ -972,6 +1263,44 @@ function coverSheet(b) {
     },
   });
 }
+
+// ---------------- assistente de fórmulas ----------------
+function insertToken(inp, tok) {
+  const v = inp.value, pos = inp.selectionStart ?? v.length;
+  const open = v.lastIndexOf('{', pos - 1), close = v.lastIndexOf('}', pos - 1);
+  const start = open > close ? open : pos;
+  inp.value = v.slice(0, start) + tok + v.slice(pos);
+  const at = start + tok.length; inp.focus(); inp.setSelectionRange(at, at);
+}
+function sampleFor(conn) {
+  for (const p of Object.values(S.pages)) {
+    if (!p || p.del || !p.tiles) continue;
+    for (const t of p.tiles) if (t.type === 'lista' && NT.connFor(t)?.id === conn.id && t.items.length) return { it: t.items[t.items.length - 1], p, t };
+  }
+  return { it: { id: 'x', text: 'Lista 4 de Cálculo', cat: S.cfg.cats[0]?.id, done: false, due: ymd(addDays(new Date(), 3)), created: today(), notes: '', props: {} }, p: { id: 'd-' + today(), kind: 'd', key: today(), tiles: [] }, t: { title: 'Tarefas' } };
+}
+function formulaHelp(inp, conn) {
+  const box = inp.closest('.rule').querySelector('.fhelp');
+  if (!box) return;
+  const v = inp.value, pos = inp.selectionStart ?? v.length;
+  const open = v.lastIndexOf('{', pos - 1), close = v.lastIndexOf('}', pos - 1);
+  const typing = open > close ? v.slice(open + 1, pos).toLowerCase() : null;
+  if (!v.includes('{') && typing == null) { box.hidden = true; return; }
+  const props = S.cfg.props.map((pr) => [`prop:${pr.name}`, 'sua propriedade']);
+  const cols = Object.keys(conn.schema || {}).filter((k) => conn.schema[k] !== 'title').map((k) => [`notion:${k}`, 'valor atual no Notion']);
+  const all = [...NT.FIELDS, ...props, ...cols];
+  const list = typing == null ? [] : all.filter(([f]) => f.toLowerCase().includes(typing)).slice(0, 14);
+  const fmts = typing != null && typing.includes('|') ? NT.FORMATS.filter(([f]) => f.startsWith(typing.split('|').pop())) : [];
+  const s0 = sampleFor(conn), out = NT.formula(v, s0.it, s0.p, s0.t), bad = NT.formulaProblems(v);
+  box.hidden = false;
+  box.innerHTML = `${list.length ? `<div class="fchips">${list.map(([f, l]) => `<button data-fins="{${esc(f)}}" title="${esc(l)}">{${esc(f)}}<small>${esc(l)}</small></button>`).join('')}</div>` : ''}
+    ${fmts.length ? `<div class="fchips">${fmts.map(([f, l]) => `<button data-fins="{${esc(typing.split('|')[0])}|${f}}">|${f}<small>${l}</small></button>`).join('')}</div>` : ''}
+    ${typing == null ? `<div class="fchips"><button data-fins="{">+ campo</button><button data-fins="{feito ? Concluída : Pendente}">se… então…<small>condição</small></button><button data-fins="{prazo|dd/mm}">formatar data</button></div>` : ''}
+    <p class="fprev"><span class="muted">Fica assim:</span> ${esc(out || '—')}${bad.length ? ` <span class="danger">· não conheço: ${bad.map(esc).join(', ')}</span>` : ''}</p>
+    <details class="fdoc"><summary>Como escrever</summary><p class="muted">{campo} insere o valor · {prazo+2} soma dias · {prazo|dd/mm} formata (maiusculas, minusculas, inicial, dd/mm, dd/mm/aaaa, semana, mes) · {feito ? A : B} escolhe pela condição · {simbolo = Faculdade ? A : B} compara · {prop:Nome} sua propriedade · {notion:Coluna} valor que veio do Notion.</p></details>`;
+}
+view.addEventListener('focusin', (e) => { const el = e.target; if (R.view === 'ajustes' && el.matches?.('[data-rval]')) { const cn = el.closest('[data-conn]'); const conn = cn && NT.connById(cn.dataset.conn); if (conn) formulaHelp(el, conn); } });
+view.addEventListener('keyup', (e) => { const el = e.target; if (R.view === 'ajustes' && el.matches?.('[data-rval]') && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) { const cn = el.closest('[data-conn]'); const conn = cn && NT.connById(cn.dataset.conn); if (conn) formulaHelp(el, conn); } });
 
 // ---------------- escolher banco da conta ----------------
 async function sourcesSheet() {
@@ -1029,6 +1358,79 @@ function slash(el, t, sp = cur) {
 }
 let WCAT = null;
 
+// ---------------- seletor de símbolos (formas, 1.500 ícones, letra/emoji) ----------------
+registerIcons(S.cfg.iconCache);
+let PACK = null;
+async function loadPack() {
+  if (PACK) return PACK;
+  const r = await fetch('icons/ph.json');
+  PACK = await r.json();
+  return PACK;
+}
+// busca em português → termos em inglês dos ícones
+const PT = {
+  livro: 'book', livros: 'books', caderno: 'notebook', nota: 'note', notas: 'note', lapis: 'pencil', caneta: 'pen', papel: 'paper', arquivo: 'file', pasta: 'folder',
+  casa: 'house', lar: 'home', escola: 'school', faculdade: 'graduation', estudo: 'student', estudar: 'book', aula: 'chalkboard', prova: 'exam', exame: 'exam', formatura: 'graduation',
+  trabalho: 'briefcase', reuniao: 'users', pessoas: 'users', pessoa: 'user', amigo: 'user', familia: 'users', bebe: 'baby', crianca: 'baby',
+  coracao: 'heart', amor: 'heart', estrela: 'star', sol: 'sun', lua: 'moon', nuvem: 'cloud', chuva: 'rain', neve: 'snow', vento: 'wind', fogo: 'fire', agua: 'drop', gota: 'drop', raio: 'lightning', arco: 'rainbow',
+  planta: 'plant', flor: 'flower', folha: 'leaf', arvore: 'tree', cacto: 'cactus', natureza: 'nature', montanha: 'mountains', praia: 'beach', mar: 'waves', onda: 'waves',
+  comida: 'food', cafe: 'coffee', cha: 'tea', bebida: 'drink', vinho: 'wine', cerveja: 'beer', pizza: 'pizza', bolo: 'cake', fruta: 'apple', maca: 'apple', cozinha: 'cooking', receita: 'cooking', restaurante: 'fork',
+  dinheiro: 'money', moeda: 'coin', banco: 'bank', carteira: 'wallet', cartao: 'credit', compras: 'shopping', mercado: 'shopping', loja: 'storefront', presente: 'gift', sacola: 'bag',
+  saude: 'heartbeat', remedio: 'pill', medico: 'stethoscope', hospital: 'hospital', exercicio: 'barbell', academia: 'barbell', corrida: 'person-simple-run', yoga: 'person', pilates: 'person', bicicleta: 'bicycle', nadar: 'swimming', sono: 'bed', dormir: 'bed', cama: 'bed',
+  musica: 'music', fone: 'headphones', filme: 'film', cinema: 'film', tv: 'television', jogo: 'game', jogos: 'game', foto: 'camera', camera: 'camera', arte: 'paint', pintura: 'palette', desenho: 'pencil',
+  viagem: 'airplane', aviao: 'airplane', carro: 'car', onibus: 'bus', trem: 'train', mapa: 'map', lugar: 'map-pin', mundo: 'globe', mala: 'suitcase',
+  telefone: 'phone', celular: 'device-mobile', computador: 'laptop', email: 'envelope', mensagem: 'chat', conversa: 'chat', link: 'link', internet: 'globe', codigo: 'code', wifi: 'wifi',
+  calendario: 'calendar', relogio: 'clock', alarme: 'alarm', tempo: 'timer', hora: 'clock', agenda: 'calendar', data: 'calendar',
+  tarefa: 'check', feito: 'check', certo: 'check', errado: 'x', lista: 'list', alvo: 'target', meta: 'target', objetivo: 'target', trofeu: 'trophy', medalha: 'medal', bandeira: 'flag', ideia: 'lightbulb', lampada: 'lightbulb',
+  ferramenta: 'wrench', engenharia: 'gear', engrenagem: 'gear', config: 'gear', martelo: 'hammer', chave: 'key', cadeado: 'lock', seguranca: 'shield',
+  gato: 'cat', cachorro: 'dog', passaro: 'bird', peixe: 'fish', borboleta: 'butterfly', inseto: 'bug', pata: 'paw',
+  costura: 'needle', tesoura: 'scissors', roupa: 't-shirt', camisa: 't-shirt', vestido: 'dress', sapato: 'sneaker', oculos: 'eyeglasses',
+  feliz: 'smiley', triste: 'sad', humor: 'smiley', rosto: 'smiley', chave_: 'key', sino: 'bell', aviso: 'warning', info: 'info', pergunta: 'question', busca: 'magnifying', lupa: 'magnifying',
+  grafico: 'chart', estatistica: 'chart', calculadora: 'calculator', matematica: 'math', ciencia: 'flask', quimica: 'flask', fisica: 'atom', atomo: 'atom', planeta: 'planet', foguete: 'rocket',
+  igreja: 'church', reza: 'hands', paz: 'peace', voluntario: 'hand-heart', ajuda: 'hand-heart', doacao: 'hand-heart',
+};
+const unaccent = (x) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+function searchPack(q) {
+  if (!PACK) return [];
+  const words = unaccent(q).split(/\s+/).filter(Boolean);
+  if (!words.length) return PACK.slice(0, 140);
+  const terms = words.map((w) => [w, PT[w]].filter(Boolean));
+  return PACK.filter(([n, tags]) => terms.every((alts) => alts.some((t) => n.includes(t) || tags.includes(t)))).slice(0, 240);
+}
+/** Folha para escolher um símbolo: formas, ícones (com busca) ou letra/emoji. extra: [{v, html, label}] opcionais (ícones da barra). */
+function pickSymbol(color, onPick, extra = []) {
+  let tab = 'formas', q = '';
+  const ic = (n) => `<button data-sym="ph:${n}" aria-label="${n}" title="${n}">${svgPack(n, color)}</button>`;
+  const svgPack = (n, c) => { const it = PACK.find((x) => x[0] === n); return `<svg viewBox="0 0 256 256" width="24" height="24" style="fill:${inkify(c)}">${it ? it[2] : ''}</svg>`; };
+  const draw = () => `<div class="shh"><h3>Escolher símbolo</h3><button class="lk" data-close>fechar</button></div>
+    ${seg('stab', tab, [['formas', 'Formas'], ['icones', 'Ícones'], ['texto', 'Letra ou emoji']])}
+    ${tab === 'formas' ? `${extra.length ? `<p class="lab">Ícones da barra</p><div class="symg">${extra.map((x) => `<button data-sym="${x.v}" aria-label="${esc(x.label)}">${x.html}</button>`).join('')}</div>` : ''}
+      <p class="lab">Formas (vazadas e preenchidas)</p><div class="symg">${SHAPES.map(([id, n]) => `<button data-sym="${id}" aria-label="${n}" title="${n}">${svg(id, color, false, 24)}</button>`).join('')}</div>` : ''}
+    ${tab === 'icones' ? `<input data-symq value="${esc(q)}" placeholder="Procurar: livro, café, planta, dinheiro…" aria-label="Procurar ícone" style="width:100%;margin:10px 0">
+      <div class="symg" data-symres>${PACK ? searchPack(q).map(([n]) => ic(n)).join('') || '<p class="muted">Nada com esse nome. Tente outra palavra (também em inglês).</p>' : '<p class="muted">Carregando 1.500 ícones…</p>'}</div>
+      <p class="muted">Cada ícone tem versão vazada (a fazer) e preenchida (feito). Ícones: Phosphor.</p>` : ''}
+    ${tab === 'texto' ? `<p class="muted">Use uma letra, número ou emoji como símbolo. Vazado fica num círculo pontilhado; feito, num círculo cheio.</p>
+      <div class="row"><input class="grow" data-symchar maxlength="4" placeholder="A, ✿, 📚…" aria-label="Letra ou emoji"><button class="btn prim" data-symcharok>Usar</button></div>` : ''}`;
+  openSheet(draw, {
+    async click(e, redraw) {
+      const b = e.target.closest('button'); if (!b) return;
+      const d = b.dataset;
+      if (d.stab) { tab = d.stab; redraw(); if (tab === 'icones' && !PACK) { try { await loadPack(); } catch (err) { toast('Não consegui carregar os ícones'); } if (SHEET) redraw(); } return; }
+      if (d.sym) {
+        if (d.sym.startsWith('ph:')) {
+          const n = d.sym.slice(3), it = PACK?.find((x) => x[0] === n);
+          if (it) { S.cfg.iconCache = { ...(S.cfg.iconCache || {}), [n]: [it[2], it[3]] }; registerIcons({ [n]: [it[2], it[3]] }); }
+        }
+        closeSheet(); onPick(d.sym); return;
+      }
+      if ('symcharok' in d) { const v = [...SHEET.bg.querySelector('[data-symchar]').value.trim()].slice(0, 2).join(''); if (v) { closeSheet(); onPick('txt:' + v); } }
+    },
+    input(e) {
+      if ('symq' in e.target.dataset) { q = e.target.value; const box = SHEET.bg.querySelector('[data-symres]'); if (box && PACK) box.innerHTML = searchPack(q).map(([n]) => ic(n)).join('') || '<p class="muted">Nada com esse nome. Tente outra palavra (também em inglês).</p>'; }
+    },
+  });
+}
+
 // ---------------- popover ----------------
 let POP = null;
 function closePop() { if (POP) { POP.el.remove(); document.removeEventListener('pointerdown', POP.out, true); POP = null; } }
@@ -1069,7 +1471,7 @@ function toast(msg, action, fn) {
 
 // ---------------- eventos ----------------
 view.addEventListener('click', async (e) => {
-  const b = e.target.closest('button,[data-go]');
+  const b = e.target.closest('button,[data-go],[data-moodpick]');
   if (!b) return;
   const d = b.dataset;
   const tEl = b.closest('[data-tile]'), lt = tEl && cur ? findTile(cur, tEl.dataset.tile) : null;
@@ -1095,6 +1497,7 @@ view.addEventListener('click', async (e) => {
 function pageClick(b, d, t, it, dp = cur, lt = t) {
   const p = cur;
   if ('tmenu' in d) return tileSheet(lt.id);
+  if ('plus' in d && lt) { ADDING = lt.id; refreshTile(lt.id); view.querySelector(`[data-tile="${lt.id}"] .addin`)?.focus(); return; }
   if ('zoom' in d && t) { ZOOM = lt.id; document.body.classList.add('zooming'); refreshTile(lt.id); return; }
   if ('unzoom' in d) { const id = ZOOM; ZOOM = null; document.body.classList.remove('zooming'); refreshTile(id); return; }
   if (d.slash && t) {
@@ -1120,12 +1523,23 @@ function pageClick(b, d, t, it, dp = cur, lt = t) {
   }
   if (d.wadd) { WADD = WADD === d.wadd ? null : d.wadd; refreshTile(lt.id); view.querySelector(`[data-waddin="${d.wadd}"]`)?.focus(); return; }
   if (d.cnt) {
-    const [cid, n] = d.cnt.split('|'), key = cntKey(lt.cper || t.cper, ctxDate(dp));
-    const m = ((S.marks.c ||= {})[cid] ||= {});
+    const [cid, n] = d.cnt.split('|'), m = ((S.marks.c ||= {})[cid] ||= {});
+    let key = incDay(cur);
+    if (+n < 0 && !m[key]) {
+      const per = lt.cper || t.cper || 'sempre', [a, b] = rangeOf(per, parse(key));
+      key = Object.keys(m).filter((k) => k >= a && k <= b && m[k] > 0).sort().pop() || key;
+    }
     m[key] = Math.max(0, (m[key] || 0) + +n);
     if (!m[key]) delete m[key];
     saveMarks(); refreshTile(lt.id); return;
   }
+  if (d.mood) { const [k, v] = d.mood.split('|'); const m = (S.marks.mood ||= {}); if (m[k] === +v) delete m[k]; else m[k] = +v; saveMarks(); refreshTile(lt.id); return; }
+  if (d.moodpick) {
+    const k = d.moodpick;
+    return pop(b, `<p class="muted" style="margin:4px 8px">${fmtLong(k)}</p>${MOODS.map(([l, c], i) => `<button data-v="${i + 1}"><i class="mdot sm" style="--mc:${c}"></i><span>${l}</span></button>`).join('')}<button data-v="0"><span class="muted">sem humor</span></button>`,
+      (v) => { const m = (S.marks.mood ||= {}); if (+v) m[k] = +v; else delete m[k]; saveMarks(); refreshTile(lt.id); });
+  }
+  if (d.tm) { timerAction(t, d.tm); refreshTile(lt.id); return; }
   if (d.golink) { const s2 = src(lt); if (s2) go(s2.p.kind === 'p' ? 'f/' + s2.p.id : { d: 'dia/', w: 'semana/', m: 'mes/' }[s2.p.kind] + s2.p.key); return; }
   if (d.addt) {
     const mk = (w, h) => tile('texto', { w, h, title: '' });
@@ -1135,6 +1549,7 @@ function pageClick(b, d, t, it, dp = cur, lt = t) {
     if (added.length === 1) tileSheet(added[0].id);
     return;
   }
+  if (d.pfit) { if (p.kind === 'p') { p.fit = d.pfit === '1'; commit(p); } else { S.cfg.fitK = { ...(S.cfg.fitK || {}), [TPLK[p.kind]]: d.pfit === '1' }; saveCfg(); } render(); return; }
   if (d.ptf) { if (p.kind === 'p') { p.tf = d.ptf; commit(p); } else { S.cfg.tf = d.ptf; saveCfg(); } render(); return; }
   if (d.pts) { if (p.kind === 'p') p.ts = d.pts; else { S.cfg.ts = d.pts; saveCfg(); } if (p.kind === 'p') commit(p); render(); return; }
   if ('pshow' in d) { p.showTitle = p.showTitle === false; commit(p); render(); return; }
@@ -1302,7 +1717,7 @@ async function settingsClick(b, d) {
   if (er) {
     const [kind, id] = er.dataset.er.split('|');
     const list = listOf(kind), c = list.find((x) => x.id === id);
-    if ('ershape' in d) return pop(b, shapePop(c.color), (v) => { c.shape = v; saveCfg(); render(); });
+    if ('ershape' in d) return pickSymbol(c.color, (v) => { c.shape = v; saveCfg(); render(); });
     if ('ercolor' in d) return pop(b, colorPop(), (v) => { c.color = v; saveCfg(); render(); });
     if ('erdel' in d) {
       if (kind === 'cats' && list.length < 2) return toast('Precisa ter pelo menos um símbolo');
@@ -1311,11 +1726,13 @@ async function settingsClick(b, d) {
     }
     return;
   }
+  const mr = b.closest('[data-moodrow]');
+  if (mr && 'moodcolor' in d) { const i = +mr.dataset.moodrow; return pop(b, colorPop(), (v) => { S.cfg.moods = (S.cfg.moods?.length === 5 ? S.cfg.moods : MOODS_DEFAULT).map((x) => [...x]); S.cfg.moods[i][1] = v; saveCfg(); render(); }); }
   const br = b.closest('[data-bar]');
   if (br) {
     const list = (S.cfg.bar = barList().map((x) => ({ ...x }))), i = +br.dataset.bar, e = list[i];
     if (d.barv) e.v = d.barv;
-    else if ('baricon' in d) return pop(b, barIconPop(), (v) => { e.icon = v; saveCfg(); render(); });
+    else if ('baricon' in d) return pickSymbol('#1d1c1a', (v) => { e.icon = v; saveCfg(); render(); }, Object.keys(BAR_ICONS).map((k) => ({ v: k, label: k, html: biSvg(k) })));
     else if (d.barmv) { const j = i + +d.barmv; if (j < 0 || j >= list.length) return; list.splice(i, 1); list.splice(j, 0, e); }
     else if ('bardel' in d) { if (list.length < 2) return toast('Deixe pelo menos um item'); list.splice(i, 1); }
     else return;
@@ -1332,6 +1749,10 @@ async function settingsClick(b, d) {
       if ('rdel' in d) { conn.rules = conn.rules.filter((x) => x !== r); saveCfg(); render(); }
       return;
     }
+    const mpEl = b.closest('[data-map]');
+    if (mpEl) { const mp = conn.map.find((x) => x.id === mpEl.dataset.map); if (d.mdir) mp.dir = d.mdir; else if ('mdel' in d) conn.map = conn.map.filter((x) => x !== mp); else return; saveCfg(); render(); return; }
+    if ('mnew' in d) { (conn.map ||= []).push({ id: uid(), f: 'due', prop: '', dir: 'both' }); saveCfg(); render(); return; }
+    if (d.fins != null) { const box = b.closest('.rule'), inp = box.querySelector('[data-rval]'); insertToken(inp, d.fins); inp.dispatchEvent(new Event('input', { bubbles: true })); return; }
     if ('rnew' in d) { (conn.rules ||= []).push({ id: uid(), dir: 'both', f: 'cat', av: S.cfg.cats[0]?.id, prop: '', val: '', tpl: '' }); saveCfg(); render(); return; }
     if ('cdef' in d) { S.cfg.notion.def = conn.id; saveCfg(); render(); return; }
     if (d.cauto) { conn.auto = d.cauto === '1'; saveCfg(); render(); toast(conn.auto ? 'Envio automático ligado' : 'Agora só envia quando você mandar'); return; }
@@ -1415,12 +1836,15 @@ view.addEventListener('input', (e) => {
       cfgSoon(true); return;
     }
     if ('name' in d) { S.cfg.name = el.value; cfgSoon(); return; }
+    if ('moodname' in d) { const i = +el.closest('[data-moodrow]').dataset.moodrow; S.cfg.moods = (S.cfg.moods?.length === 5 ? S.cfg.moods : MOODS_DEFAULT).map((x) => [...x]); S.cfg.moods[i][0] = el.value; cfgSoon(); return; }
     if ('barlabel' in d) { const i = +el.closest('[data-bar]').dataset.bar; S.cfg.bar = barList().map((x) => ({ ...x })); S.cfg.bar[i].label = el.value; cfgSoon(); renderBar(); return; }
     if (d.nf) { S.cfg.notion = { ...S.cfg.notion, [d.nf]: el.value.trim() }; cfgSoon(); return; }
     const cn = el.closest('[data-conn]'), conn = cn && NT.connById(cn.dataset.conn);
     if (conn && 'cname' in d) { conn.name = el.value; cfgSoon(); return; }
     const rl = el.closest('[data-rule]');
-    if (conn && rl && el.tagName === 'INPUT') { const r = conn.rules.find((x) => x.id === rl.dataset.rule); if ('rprop' in d) r.prop = el.value; else if ('rval' in d) r.val = el.value; else if ('rav' in d) r.av = el.value; cfgSoon(); }
+    if (conn && rl && el.tagName === 'INPUT') { const r = conn.rules.find((x) => x.id === rl.dataset.rule); if ('rprop' in d) r.prop = el.value; else if ('rval' in d) { r.val = el.value; formulaHelp(el, conn); } else if ('rav' in d) r.av = el.value; cfgSoon(); }
+    const mpEl = el.closest('[data-map]');
+    if (conn && mpEl && el.tagName === 'INPUT' && 'mprop' in d) { conn.map.find((x) => x.id === mpEl.dataset.map).prop = el.value; cfgSoon(); }
   }
 });
 let cfgT = null, cfgSchema = false;
@@ -1432,6 +1856,8 @@ view.addEventListener('change', async (e) => {
   const cn = el.closest('[data-conn]'), conn = cn && NT.connById(cn.dataset.conn);
   if (conn) OPEN_RULES.add(conn.id);
   if (conn && 'tpldef' in d) { conn.tplDefault = el.value; saveCfg(); return; }
+  const mpEl = el.closest('[data-map]');
+  if (conn && mpEl && el.tagName === 'SELECT') { const mp = conn.map.find((x) => x.id === mpEl.dataset.map); if ('mf' in d) mp.f = el.value; else if ('mprop' in d) mp.prop = el.value; saveCfg(); return; }
   const rl = el.closest('[data-rule]');
   if (conn && rl && el.tagName === 'SELECT') {
     const r = conn.rules.find((x) => x.id === rl.dataset.rule);
@@ -1453,7 +1879,11 @@ view.addEventListener('change', async (e) => {
 
 view.addEventListener('keydown', (e) => {
   const el = e.target;
-  if (e.key !== 'Enter' || e.isComposing) { if (e.key === 'Escape' && el.dataset.waddin) { WADD = null; render(); } return; }
+  if (e.key !== 'Enter' || e.isComposing) {
+    if (e.key === 'Escape' && el.dataset.waddin) { WADD = null; render(); }
+    if (e.key === 'Escape' && 'addin' in el.dataset && ADDING) { const tid = ADDING; ADDING = null; el.value = ''; refreshTile(tid); }
+    return;
+  }
   if (el.matches('[data-addin]')) {
     e.preventDefault();
     const text = el.value.trim(); if (!text) return;
@@ -1471,7 +1901,13 @@ view.addEventListener('keydown', (e) => {
     view.querySelector(`[data-waddin="${k}"]`)?.focus();
   }
 });
-view.addEventListener('focusout', () => { setTimeout(() => { if (pendingRender && !SHEET) render(); }, 0); });
+view.addEventListener('focusout', (e) => {
+  if (e.target.matches?.('[data-addin]') && ADDING) {
+    const tid = ADDING, el = e.target;
+    setTimeout(() => { if (ADDING === tid && !el.value.trim() && !view.querySelector(`[data-tile="${tid}"]`)?.contains(document.activeElement) && !POP && !SHEET) { ADDING = null; refreshTile(tid); } }, 150);
+  }
+  setTimeout(() => { if (pendingRender && !SHEET) render(); }, 0);
+});
 
 // ---------------- toque longo para reordenar tarefas ----------------
 let DR = null, noClick = false;
@@ -1538,10 +1974,11 @@ document.addEventListener('keydown', (e) => {
 });
 
 let editNext = false;
-addEventListener('hashchange', () => { editing = editNext; editNext = false; ZOOM = null; document.body.classList.remove('zooming'); WADD = null; closeSheet(); render(true); window.scrollTo(0, 0); });
+addEventListener('hashchange', () => { editing = editNext; editNext = false; ADDING = null; ZOOM = null; document.body.classList.remove('zooming'); WADD = null; closeSheet(); render(true); window.scrollTo(0, 0); });
 on('change', () => { if (!SHEET) render(); else pendingRender = true; });
 on('status', () => { if (R.view === 'ajustes') render(); });
 on('auth', () => render());
+on('icons', (c) => registerIcons(c));
 NT.onNotion(() => { const m = $('#nmsg'); if (m) m.textContent = (NT.N.pending ? NT.N.pending + ' na fila para o Notion. ' : 'Notion em dia. ') + (NT.N.error || ''); });
 
 // dia virou enquanto o app estava aberto

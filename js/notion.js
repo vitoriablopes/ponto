@@ -176,23 +176,83 @@ export function sourceName(p) {
 // Datas aceitam dias a mais ou a menos: {prazo+2}, {hoje-1}.
 const ymdOf = (x) => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
 const addD = (s, n) => { const [y, m, d] = s.slice(0, 10).split('-').map(Number); return ymdOf(new Date(y, m - 1, d + n, 12)); };
-export function formula(str, it, p, t) {
-  if (!str || !String(str).includes('{')) return str;
+export const FIELDS = [
+  ['texto', 'Texto da tarefa'], ['simbolo', 'Nome do símbolo'], ['feito', '"sim" ou "não"'], ['data', 'Dia da página (aaaa-mm-dd)'],
+  ['prazo', 'Prazo'], ['criada', 'Criada em'], ['concluida', 'Concluída em'], ['notas', 'Notas'], ['folha', 'Folha ou página'],
+  ['caderno', 'Caderno'], ['grade', 'Título da grade'], ['hoje', 'Data de hoje'],
+];
+export const FORMATS = [['maiusculas', 'TUDO MAIÚSCULO'], ['minusculas', 'tudo minúsculo'], ['inicial', 'Primeira maiúscula'], ['dd/mm', 'data 30/11'], ['dd/mm/aaaa', 'data 30/11/2026'], ['semana', 'dia da semana'], ['mes', 'nome do mês']];
+const MESES_ = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+const DIAS_ = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+function fieldVal(name, arg, it, p, t) {
   const book = p && S.cfg.books.find((b) => b.sheets.includes(p.id));
   const cat = S.cfg.cats.find((c) => c.id === it.cat);
-  const base = {
+  const k = norm(name);
+  if (k === 'prop') { const pr = S.cfg.props.find((x) => norm(x.name) === norm(arg)); let v = pr ? it.props?.[pr.id] ?? '' : ''; if (v === true) v = 'sim'; if (v === false) v = 'não'; return v; }
+  if (k === 'notion') return it.np?.[Object.keys(it.np || {}).find((x) => norm(x) === norm(arg))] ?? '';
+  return {
     texto: it.text, simbolo: cat?.name || '', feito: it.done ? 'sim' : 'não', data: p?.kind === 'd' ? p.key : '', prazo: it.due || '',
     criada: it.created || '', concluida: it.doneAt || '', notas: it.notes || '', folha: p?.kind === 'p' ? p.title || '' : sourceName(p),
     caderno: book?.name || '', grade: t?.title || '', hoje: ymdOf(new Date()),
-  };
-  return String(str).replace(/\{\s*([a-zà-ú]+)(?::([^}+\-]+))?\s*(?:([+-])\s*(\d+))?\s*\}/gi, (m, k, arg, sign, n) => {
-    let v;
-    k = k.toLowerCase();
-    if (k === 'prop') { const pr = S.cfg.props.find((x) => norm(x.name) === norm(arg)); v = pr ? it.props?.[pr.id] ?? '' : ''; if (v === true) v = 'sim'; if (v === false) v = 'não'; }
-    else v = base[k] ?? m;
-    if (sign && /^\d{4}-\d{2}-\d{2}/.test(v)) v = addD(v, (sign === '-' ? -1 : 1) * +n);
-    return String(v);
+  }[k];
+}
+/** Valor de um pedaço "campo", "campo+2", "prop:Nome", "notion:Coluna" (sem formatação). */
+function evalRef(ref, it, p, t) {
+  const m = ref.trim().match(/^([a-zà-ú]+)(?::([^+\-|]+?))?\s*(?:([+-])\s*(\d+))?$/i);
+  if (!m) return null;
+  let v = fieldVal(m[1], m[2], it, p, t);
+  if (v === undefined) return null;
+  if (m[3] && /^\d{4}-\d{2}-\d{2}/.test(v)) v = addD(v, (m[3] === '-' ? -1 : 1) * +m[4]);
+  return String(v ?? '');
+}
+function fmt(v, f) {
+  const d = /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10).split('-').map(Number) : null;
+  switch (norm(f).normalize('NFD').replace(/[\u0300-\u036f]/g, '')) {
+    case 'maiusculas': return v.toUpperCase();
+    case 'minusculas': return v.toLowerCase();
+    case 'inicial': return v.charAt(0).toUpperCase() + v.slice(1);
+    case 'dd/mm': return d ? `${String(d[2]).padStart(2, '0')}/${String(d[1]).padStart(2, '0')}` : v;
+    case 'dd/mm/aaaa': return d ? `${String(d[2]).padStart(2, '0')}/${String(d[1]).padStart(2, '0')}/${d[0]}` : v;
+    case 'semana': return d ? DIAS_[new Date(d[0], d[1] - 1, d[2]).getDay()] : v;
+    case 'mes': return d ? MESES_[d[1] - 1] : v;
+    default: return v;
+  }
+}
+/**
+ * Fórmulas: texto com campos entre chaves.
+ *   {texto} {prazo-2} {prop:Matéria} {notion:Status}
+ *   {prazo|dd/mm} {simbolo|maiusculas}
+ *   {feito ? Concluída : Pendente}   {simbolo = Faculdade ? Estudo : Outro}
+ */
+export function formula(str, it, p, t) {
+  if (!str || !String(str).includes('{')) return str;
+  return String(str).replace(/\{([^{}]+)\}/g, (whole, body) => {
+    const q = body.match(/^(.+?)\?(.*?)(?::(.*))?$/s);
+    if (q && !/^\s*(prop|notion)\s*:/i.test(body.split('?')[0])) {
+      const [, cond, a = '', b = ''] = q;
+      const eq = cond.match(/^(.+?)(!=|=)(.+)$/);
+      let ok;
+      if (eq) { const v = evalRef(eq[1], it, p, t) ?? ''; ok = norm(v) === norm(eq[3]); if (eq[2] === '!=') ok = !ok; }
+      else { const v = evalRef(cond, it, p, t) ?? ''; ok = !!v && !['não', 'nao', 'false', '0'].includes(norm(v)); }
+      return (ok ? a : b).trim();
+    }
+    const [ref, ...fs] = body.split('|');
+    let v = evalRef(ref, it, p, t);
+    if (v == null) return whole;
+    for (const f of fs) v = fmt(v, f);
+    return v;
   });
+}
+/** Campos desconhecidos numa fórmula (para avisar enquanto escreve). */
+export function formulaProblems(str) {
+  const bad = [];
+  String(str || '').replace(/\{([^{}]+)\}/g, (w, body) => {
+    const parts = body.split(/[?:|=!]/)[0].trim().match(/^([a-zà-ú]+)/i);
+    const name = norm(parts?.[1] || '');
+    if (name && !FIELDS.some(([f]) => f === name) && !['prop', 'notion'].includes(name)) bad.push(name);
+    return w;
+  });
+  return bad;
 }
 
 const SAME = { data: ['date'], numero: ['number'], check: ['checkbox'], opcao: ['select', 'status'], texto: ['rich_text', 'url', 'email', 'phone_number'] };
@@ -241,6 +301,13 @@ function props(it, p, t, c) {
     const out = valueFor(type, pr.type === 'check' ? (v ? 'sim' : 'não') : v ?? '');
     if (out) o[name] = out;
   }
+  // propriedades casadas (Ponto → Notion)
+  for (const mp of c.map || []) {
+    if (!mp.prop || mp.dir === 'in' || mp.prop === titleProp) continue;
+    const type = c.schema?.[mp.prop] || 'rich_text';
+    const v = valueFor(type, mapOut(mp.f, it, p, type));
+    if (v) o[mp.prop] = v;
+  }
   // regras "→ ao enviar"
   for (const r of rules(c)) {
     if (r.dir === 'in' || !r.prop || r.prop === titleProp || !appMatch(it, r, p, t)) continue;
@@ -251,6 +318,32 @@ function props(it, p, t, c) {
     if (v) o[r.prop] = v;
   }
   return o;
+}
+
+// ---------------- Propriedades casadas ----------------
+export const MAP_FIELDS = () => [['due', 'Prazo'], ['notes', 'Notas'], ['cat', 'Símbolo'], ['done', 'Feito'], ['doneAt', 'Concluída em'], ['created', 'Criada em'], ['source', 'Folha / página'], ['day', 'Dia da página'],
+  ...S.cfg.props.map((pr) => ['p:' + pr.id, pr.name || 'Sem nome'])];
+function mapOut(f, it, p, type) {
+  if (f === 'due') return it.due || '';
+  if (f === 'notes') return it.notes || '';
+  if (f === 'cat') return S.cfg.cats.find((x) => x.id === it.cat)?.name || '';
+  if (f === 'done') return type === 'status' ? (it.done ? 'Concluído' : 'Não iniciado') : it.done ? 'sim' : 'não';
+  if (f === 'doneAt') return it.doneAt || '';
+  if (f === 'created') return it.created || '';
+  if (f === 'source') return sourceName(p);
+  if (f === 'day') return p.kind === 'd' ? p.key : '';
+  if (f?.startsWith('p:')) { const pr = S.cfg.props.find((x) => x.id === f.slice(2)), v = it.props?.[f.slice(2)]; return pr?.type === 'check' ? (v ? 'sim' : 'não') : v ?? ''; }
+  return '';
+}
+function mapIn(f, v, it) {
+  const vals = values(v), first = vals[0] || '';
+  if (f === 'due') it.due = first.slice(0, 10);
+  else if (f === 'notes') it.notes = first;
+  else if (f === 'cat') { const c = S.cfg.cats.find((x) => norm(x.name) === norm(first)); if (c) it.cat = c.id; }
+  else if (f === 'done') { it.done = v?.type === 'checkbox' ? !!v.checkbox : /conclu|feit|done|complet/i.test(first); if (!it.done) it.doneAt = ''; }
+  else if (f === 'doneAt') it.doneAt = first.slice(0, 10);
+  else if (f === 'created') it.created = first.slice(0, 10);
+  else if (f?.startsWith('p:')) { const pr = S.cfg.props.find((x) => x.id === f.slice(2)); (it.props ||= {})[f.slice(2)] = pr?.type === 'check' ? (v?.type === 'checkbox' ? !!v.checkbox : truthy(first)) : pr?.type === 'data' ? first.slice(0, 10) : first; }
 }
 
 // ---------------- Regras ----------------
@@ -407,6 +500,14 @@ export function fromNotion(P, it, c) {
     const v = P[key];
     (it.props ||= {})[pr.id] = pr.type === 'check' ? !!v.checkbox : pr.type === 'numero' ? (v.number ?? '') : pr.type === 'data' ? (v.date?.start || '').slice(0, 10) : (values(v)[0] || '');
   }
+  // propriedades casadas (Notion → Ponto)
+  for (const mp of c.map || []) {
+    if (!mp.prop || mp.dir === 'out') continue;
+    const key = Object.keys(P).find((k) => norm(k) === norm(mp.prop));
+    if (key) mapIn(mp.f, P[key], it);
+  }
+  // valores atuais das colunas, para fórmulas {notion:Coluna}
+  it.np = Object.fromEntries(Object.entries(P).filter(([, v]) => v && !['title', 'rich_text', 'relation', 'rollup', 'files', 'people'].includes(v.type)).map(([k, v]) => [k, values(v).join(', ').slice(0, 120)]).slice(0, 25));
   const done = new Set();
   for (const r of rules(c)) {
     if (r.dir === 'out' || !r.prop || done.has(r.f)) continue;

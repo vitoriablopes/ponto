@@ -35,6 +35,9 @@ A conexão fica salva na sua conta, então vale para todos os aparelhos. Para da
 - **Trazer…** (no banco ou na grade): esta semana, tudo, ou de uma data até outra. Pela grade, você escolhe se entra nela mesma ou na página do dia de cada tarefa.
 - Regras, template padrão e fórmulas são de cada banco.
 
+## Propriedades casadas
+Em cada banco › "Regras, templates e fórmulas" › **Propriedades casadas**: ligue um campo do Ponto (prazo, notas, símbolo, feito, concluída em, criada em, folha, dia, ou uma propriedade sua) a uma coluna do Notion. Mudou aqui, muda lá; ao trazer, vem de lá para cá. Dá para escolher só "ao enviar" ou só "ao trazer".
+
 ## Regras de mão dupla
 Em **Ajustes › Notion › Regras**, cada regra liga uma coisa do Ponto a uma propriedade do Notion:
 
@@ -59,6 +62,11 @@ Em **Ajustes › Notion › Regras**, cada regra liga uma coisa do Ponto a uma p
 - Criou um template novo no Notion? Toque em **atualizar colunas e templates**.
 
 ## Fórmulas
+Ao digitar `{` no valor de uma regra aparecem os campos, suas propriedades e as colunas do Notion para tocar, e uma prévia "Fica assim:" com uma tarefa de verdade.
+- `{prazo|dd/mm}`, `{texto|maiusculas}`: formatos (maiusculas, minusculas, inicial, dd/mm, dd/mm/aaaa, semana, mes)
+- `{feito ? Concluída : Pendente}`: escolhe pela condição; `{simbolo = Faculdade ? Estudo : Outro}` compara
+- `{notion:Coluna}`: o valor que veio do Notion na última vez que a tarefa foi trazida
+
 No valor de uma regra você pode escrever texto normal ou usar campos entre chaves:
 `{texto} {simbolo} {feito} {data} {prazo} {criada} {concluida} {notas} {folha} {caderno} {grade} {hoje} {prop:Nome da sua propriedade}`.
 Datas aceitam dias a mais ou a menos: `{prazo-2}`, `{hoje+7}`. Exemplos: `{caderno} · {grade}` numa coluna de texto, `{prazo-1}` numa coluna de data.

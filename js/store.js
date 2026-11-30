@@ -178,7 +178,7 @@ function receive(key, data) {
   const local = localOf(key);
   if (dirty.has(key) && local && (local.u || 0) > (data.u || 0)) { schedulePush(key, 50); return; }
   if (local && (local.u || 0) === (data.u || 0) && !dirty.has(key)) return;
-  if (key === 'cfg') { S.cfg = { ...defaultCfg(), ...data }; if (!S.cfg.tpl.ano) S.cfg.tpl.ano = defaultCfg().tpl.ano; lsSet('cfg', S.cfg); }
+  if (key === 'cfg') { S.cfg = { ...defaultCfg(), ...data }; emit('icons', S.cfg.iconCache); if (!S.cfg.tpl.ano) S.cfg.tpl.ano = defaultCfg().tpl.ano; lsSet('cfg', S.cfg); }
   else if (key === 'marks') { S.marks = { u: 0, m: {}, ...data }; lsSet('marks', S.marks); }
   else { S.pages[data.id] = data; lsSet('pg:' + data.id, data); }
   dirty.delete(key); lsSet('dirty', [...dirty]);

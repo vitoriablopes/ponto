@@ -95,6 +95,9 @@ export function inkify(c) {
   return r * 0.299 + g * 0.587 + b * 0.114 < 48 ? 'currentColor' : h;
 }
 
+/** Ícones Phosphor em uso: nome → [vazado, preenchido] (conteúdo do svg 256×256). */
+export const PH = {};
+export const registerIcons = (o) => Object.assign(PH, o || {});
 const escT = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 /** SVG de um símbolo. filled = concluído. shape "txt:X" usa uma letra ou emoji como símbolo. */
 export function svg(shape, color, filled, size = 20) {
@@ -102,6 +105,11 @@ export function svg(shape, color, filled, size = 20) {
   if (typeof shape === 'string' && shape.startsWith('txt:')) {
     const ch = escT([...shape.slice(4)].slice(0, 2).join('') || '•');
     return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true">${filled ? `<circle cx="12" cy="12" r="10" fill="${c}"/>` : `<circle cx="12" cy="12" r="10" fill="none" stroke="${c}" stroke-width="1.2" stroke-dasharray="2 2.4" opacity=".55"/>`}<text x="12" y="12.6" text-anchor="middle" dominant-baseline="middle" font-size="12" font-family="Jost, system-ui, sans-serif" font-weight="500" style="fill:${filled ? 'var(--paper)' : c}">${ch}</text></svg>`;
+  }
+  if (typeof shape === 'string' && shape.startsWith('ph:')) {
+    const ic = PH[shape.slice(3)];
+    if (!ic) return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true"><circle cx="12" cy="12" r="7" fill="none" stroke="${c}" stroke-width="1.4" stroke-dasharray="2 2"/></svg>`;
+    return `<svg viewBox="0 0 256 256" width="${size}" height="${size}" aria-hidden="true" style="fill:${c}">${filled ? ic[1] : ic[0]}</svg>`;
   }
   const d = MAP[shape] || MAP.circulo;
   return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true"><path d="${d}" fill="${filled ? c : 'none'}" fill-rule="evenodd" stroke="${c}" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
