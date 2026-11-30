@@ -46,7 +46,12 @@ O login usa o mesmo projeto do Firebase do Atelier e da Oficina (`js/config.js`)
   - No celular deitado, as grades se distribuem em colunas e diminuem o necessário para tudo caber na tela, sem rolar (a ordem pode mudar).
   - Para arrumar do seu jeito uma página num desses modos: no lápis, em "Arrumação no …", escolha **Personalizada**. Mover e redimensionar passa a valer só naquele modo, com as mesmas grades e o mesmo conteúdo. "Automática" volta ao jeito automático.
   - A arrumação feita no modelo padrão do dia, da semana, do mês ou do ano vale para as páginas novas.
-- **Atalhos no topo**: no dia, "semana · mês · ano"; na semana, "mês · ano"; no mês, "ano".
+- **Atalhos no topo**: no dia, "semana · mês · ano" e o período de cada lista em que o dia está (ex.: "Q4"); na semana, "mês · ano"; no mês, "ano".
+- **Filtros "da página"**: valem para a página que está mostrando a lista, inclusive numa lista ligada a outra página.
+  - **Relativos à página:** dia, semana, mês, ano, o período de uma lista de períodos ou um dia da semana dela.
+  - **Datas fixas:** uma data, ou entre duas datas.
+  - **Calendário por período:** o calendário pode mostrar o período de uma lista em que a página está (ex.: o semestre do dia).
+- **Modelos levam a arrumação**: salvar como modelo guarda também a arrumação personalizada do celular deitado e do computador, e ela é aplicada junto. O nome dos modelos dá para mudar em Ajustes › Modelos.
 - **Filtro por data relativa à página**: "Dia da página", "Semana da página" ou um dia da semana (ex.: S = a segunda daquela semana). Bom para modelos.
 - **Widgets**: hábitos "só o dia" (cabe num quadradinho 1×1 só com o símbolo), humor "só o dia", contadores reduzidos. Em ⋯ › "Em espaço pequeno": versão reduzida automática, sempre reduzida, ou só diminuir até caber. Conteúdo encolhido pode ficar no topo ou centralizado.
 - **Hábitos do mês por semana**: no ⋯ de hábitos mensais, em "Dias do mês", escolha "Por semana" para ver os dias de 7 em 7, alinhados com os dias da semana.
@@ -58,7 +63,10 @@ O login usa o mesmo projeto do Firebase do Atelier e da Oficina (`js/config.js`)
 - **Trazer do Notion com condições**: no Trazer…, "Só o que no Notion…" filtra por colunas de lá (ex.: desta semana com a caixinha Ponto marcada).
 - **Exportar planilha**: Ajustes › Exportar e cópia de segurança. Escolha o período e se entram dias, semanas, meses, anos e folhas.
 - **Google Agenda e notificações**: veja AGENDA-E-AVISOS.md.
-- **Tocar num dia do calendário** (do mês, da semana ou do período): abre um resumo do dia por cima da página, com os eventos da agenda, as tarefas do dia (inclusive as de outras páginas com data nesse dia, menos os símbolos marcados para não aparecer nos calendários) e o botão "Ir para o dia". Para ir direto para o dia, escolha isso no ⋯ do calendário.
+- **Tocar num dia do calendário** (do mês, da semana ou do período): abre um resumo do dia por cima da página, com os eventos da agenda, as tarefas do dia (inclusive as de outras páginas com data nesse dia, dos símbolos marcados com "aparecer nos calendários") e o botão "Ir para o dia". Para ir direto para o dia, escolha isso no ⋯ do calendário.
+- **Calendário "só o dia"**: no ⋯ do calendário, em "Mostrar", escolha "Só o dia, como agenda". Ele mostra os eventos do Google Agenda em ordem (dia todo primeiro, depois por horário, com uma linha vermelha na hora atual) e as tarefas dos símbolos marcados com "aparecer nos calendários". As setas mudam o dia; tocar num evento abre para editar.
+- **Carta**: uma grade em forma de envelope. Dentro vai qualquer outro tipo de grade (lista, texto, imagem…), que só aparece quando você toca no envelope. Dá para pôr senha (Ajustes da grade › Senha) e escolher a cor do envelope e o selo (estrela, um desenho, uma letra ou sem selo) e a cor dele. A carta se fecha sozinha quando você sai da página. A senha impede que o conteúdo apareça para quem pegar o app, mas não criptografa os dados.
+- **Cada calendário escolhe o que mostra**: no ⋯ de um calendário (mês, só o dia, período ou semana), escolha quais tipos de tarefa e quais agendas do Google aparecem nele. Sem escolha própria, o mês e o dia seguem os símbolos marcados em Ajustes, a semana mostra tudo, e as agendas do Google são as escolhidas em Ajustes.
 - **Tarefa → evento**: nos detalhes de uma tarefa, "Enviar para o Google Agenda…" abre o evento já com o texto, a data e as notas da tarefa. Você ajusta horário, agenda (qualquer uma em que possa escrever), cor, local, lembrete e repetição. Depois o botão vira "Ver evento no Google Agenda".
 - **Exportar um caderno**: dentro do caderno, "Exportar planilha" (todas as folhas dele). Na exportação geral, dá para marcar cadernos e períodos também.
 - **Vários modelos**: Ajustes › Modelos › Outros modelos. Cada um tem regra de quando usar (dias da semana, dia do mês, 1ª segunda do mês, primeira/última semana do mês, meses); vale o de cima. No lápis de qualquer página: "Aplicar modelo…" (trocar ou juntar no fim) e "Salvar como modelo…".
@@ -77,3 +85,8 @@ Veja `NOTION.md` (conector na Cloudflare, vários bancos, regras, templates, fó
 - `js/covers.js` — capas dos cadernos · `js/shapes.js` — símbolos
 - `notion-worker.js` — conector para colar na Cloudflare
 - `sw.js`, `manifest.webmanifest`, `icons/` — app instalável e offline
+
+## Organização dos ajustes (dezembro)
+- **Ajustes da grade (⋯):** o tipo da grade vem recolhido no alto, em grupos (Escrever, Tempo, Acompanhar). As opções ficam em seções que abrem e fecham: Conteúdo, Título e texto, Tamanho e encaixe, Ligar a outra página e Notion. As seções que você abriu continuam abertas enquanto mexe.
+- **Lápis da página:** as opções estão em grupos: adicionar grades, tamanho, título, esta página e modelos. Os botões do modelo padrão ganharam nomes mais claros: "Usar esta página como padrão", "Voltar ao padrão" e "Editar o padrão".
+- **Símbolos:** cada símbolo mostra numa linha como se comporta (por exemplo, "conclui ao tocar · risca · fora dos calendários"). Tocando nessa linha, aparecem as opções.

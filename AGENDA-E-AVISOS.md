@@ -23,7 +23,7 @@ As duas coisas usam o mesmo conector (Cloudflare Worker) do Notion. Atualize o c
 7. No Ponto: **Ajustes › Google Agenda › Verificar conexão** (tudo deve ficar ✓, menos o login) e depois **Conectar Google Agenda**. Escolha quais agendas aparecem.
 8. Num calendário do mês, abra o ⋯ (no lápis) e, em **Ao tocar num dia**, escolha **Mostrar o dia aqui**. Ao tocar num dia, você vê os eventos e as tarefas daquele dia, cria e edita eventos e tem o botão **Ir para o dia**.
 9. Para mandar uma tarefa para a agenda, abra a tarefa e toque em **Enviar para o Google Agenda…**.
-10. Para um tipo de tarefa não aparecer nos calendários, vá em **Ajustes › Símbolos** e marque **não mostrar nos calendários** nele.
+10. As tarefas só aparecem nos calendários se o símbolo delas estiver marcado com **aparecer nos calendários** (em **Ajustes › Símbolos**). Por padrão, não aparecem.
 
 ### Se não funcionar
 Em **Ajustes › Google Agenda**, toque em **Verificar conexão**. O app confere, passo a passo:

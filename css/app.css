@@ -845,3 +845,64 @@ body.land #bar a { padding-top: 8px; padding-bottom: 8px; }
 .hcs.hdow span { text-align: center; font-size: 10px; color: var(--muted); }
 .hcs.bywk { row-gap: 4px; }
 .hblank { display: block; }
+
+.md .mdname { flex: 1 1 160px; min-width: 0; font-weight: 500; font-size: 16px; padding: 6px 8px; }
+.pcalname { margin: 4px 0 0; text-align: center; font-size: 12px; color: var(--muted); }
+
+/* calendário "só o dia" */
+.agenda { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
+.agev { display: flex; align-items: stretch; gap: 10px; width: 100%; text-align: left; padding: 7px 2px; border-radius: 8px; color: var(--ink); }
+.agev:active { background: var(--hi); }
+.agt { width: 54px; white-space: nowrap; flex: none; font-size: 14px; color: var(--ink); display: flex; flex-direction: column; line-height: 1.2; }
+.agt small { color: var(--muted); font-size: 12px; }
+.agbar { width: 3px; border-radius: 2px; flex: none; }
+.agn { flex: 1; min-width: 0; font-size: 15px; line-height: 1.3; display: flex; flex-direction: column; }
+.agn small { color: var(--muted); font-size: 12.5px; }
+.nowline { position: relative; height: 1px; background: var(--red); margin: 4px 0 4px 56px; }
+.nowline span { position: absolute; left: -56px; top: -8px; font-size: 11px; color: var(--red); }
+.agtasks { margin: 6px 0 0; padding: 6px 0 0; border-top: 1px solid var(--line); list-style: none; }
+.agtasks li { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+.agtasks li.strike .tx { text-decoration: line-through; color: var(--muted); }
+.ch .chl[data-calday] { background: none; color: var(--ink); font: inherit; font-weight: 500; }
+
+/* carta */
+.env { position: relative; display: block; width: 100%; aspect-ratio: 200 / 130; max-height: 100%; padding: 0; border: 0; background: none; cursor: pointer; }
+.tile.fixh .env { aspect-ratio: auto; height: 100%; }
+.envsvg { width: 100%; height: 100%; display: block; }
+.envbody { fill: var(--envc); stroke: rgba(0,0,0,.12); stroke-width: 1; }
+.envline { fill: none; stroke: rgba(0,0,0,.12); stroke-width: 1.2; }
+.envflap { fill: color-mix(in srgb, var(--envc) 88%, #000); stroke: rgba(0,0,0,.14); stroke-width: 1.2; stroke-linejoin: round; }
+.envseal { position: absolute; left: 50%; top: 55%; transform: translate(-50%, -50%); width: 34px; height: 34px; border-radius: 50%; background: #b43a2e; color: #f6e9e2; display: grid; place-items: center; font-size: 15px; box-shadow: 0 1px 2px rgba(0,0,0,.25); }
+.env:active .envseal { transform: translate(-50%, -50%) scale(.94); }
+.env:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; border-radius: 10px; }
+.letter { animation: letterin .25s ease-out; }
+@keyframes letterin { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.tile.innert { border: 0; padding: 0; background: none; min-height: 0; }
+.envclose { display: block; margin: 8px auto 0; font-size: 13px; }
+html[data-theme=escuro] .envbody { stroke: rgba(255,255,255,.15); }
+
+.envseal { overflow: visible; }
+.envseal svg { display: block; }
+.sealtx { font-family: 'Cormorant Garamond', serif; font-weight: 600; font-size: 19px; line-height: 1; color: #fff; }
+.seallock { position: absolute; right: -4px; bottom: -4px; width: 16px; height: 16px; border-radius: 50%; background: var(--paper); color: var(--ink); display: grid; place-items: center; box-shadow: 0 1px 2px rgba(0,0,0,.2); }
+.envlock { position: absolute; right: 10px; bottom: 10px; color: rgba(0,0,0,.45); }
+
+/* folha de ajustes da grade em seções */
+details.ts { border-top: 1px solid var(--line); }
+details.ts > summary { list-style: none; cursor: pointer; padding: 14px 2px; font-weight: 500; font-size: 16px; display: flex; align-items: center; gap: 8px; }
+details.ts > summary::-webkit-details-marker { display: none; }
+details.ts > summary::after { content: ""; margin-left: auto; width: 8px; height: 8px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(45deg); transition: transform .15s; }
+details.ts[open] > summary::after { transform: rotate(-135deg); }
+details.ts > .tsb { padding: 0 0 14px; }
+details.ts > .tsb > .lab:first-child, details.ts > .tsb > .fitbox:first-child { margin-top: 0; }
+details.ts:last-of-type { border-bottom: 1px solid var(--line); margin-bottom: 12px; }
+
+/* símbolos: opções recolhidas */
+details.erm { flex-basis: 100%; margin: 2px 0 4px 2px; }
+details.erm > summary { cursor: pointer; font-size: 13px; color: var(--muted); list-style: none; padding: 4px 0; }
+details.erm > summary::-webkit-details-marker { display: none; }
+details.erm > summary::before { content: "›"; display: inline-block; margin-right: 6px; transition: transform .15s; }
+details.erm[open] > summary::before { transform: rotate(90deg); }
+.er[data-er^="cats"] { flex-wrap: wrap; }
+.er[data-er^="cats"] input[data-ername] { flex: 1 1 80px; min-width: 0; }
+.er[data-er^="cats"] .sc input { width: 64px; }

@@ -93,9 +93,11 @@ export function cached(day) {
   return null;
 }
 const iso = (day, end) => { const [y, m, d] = day.split('-').map(Number); return new Date(y, m - 1, d + (end ? 1 : 0)).toISOString(); };
-export async function eventsOf(day) {
-  const out = [];
-  for (const cal of G().cals || []) {
+/** Busca os eventos do dia das agendas pedidas (padrão: as escolhidas nos Ajustes) e junta com o que já estava guardado das outras. */
+export async function eventsOf(day, cals) {
+  cals = [...new Set(cals?.length ? cals : G().cals || [])];
+  const out = (cached(day) || []).filter((e) => !cals.includes(e.cal));
+  for (const cal of cals) {
     const j = await api('GET', `/calendars/${encodeURIComponent(cal)}/events?singleEvents=true&orderBy=startTime&maxResults=100&timeMin=${encodeURIComponent(iso(day))}&timeMax=${encodeURIComponent(iso(day, true))}`);
     for (const e of j.items || []) if (e.status !== 'cancelled') out.push(slim(e, cal));
   }

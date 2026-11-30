@@ -163,6 +163,12 @@ function tplSummary(m) {
   const t = cs.map((c, i) => (i ? (c.join === 'ou' ? ' ou ' : ' e ') : '') + condSummary(c, m.kind)).join('');
   return cap(t) + (m.junta ? ' · junta embaixo' : '');
 }
+/** Troca os ids da ordem de uma arrumação personalizada (quando as grades ganham ids novos). */
+function remapLay(lay, ids) {
+  const out = {};
+  for (const [mode, v] of Object.entries(lay || {})) if (v) out[mode] = { ...v, order: (v.order || []).map((id) => ids.get(id) || id) };
+  return out;
+}
 /** Copia grades com ids novos (para aplicar um modelo numa página). */
 function freshTiles(tiles, keepContent = true) {
   return clone(tiles).map((t) => {
@@ -296,7 +302,8 @@ function ctxDate(p) {
   if (p.kind === 'y') { const n = new Date(); return +p.key === n.getFullYear() ? n : parse(p.key + '-01-01'); }
   return new Date();
 }
-const findTile = (p, id) => p.tiles.find((t) => t.id === id);
+/** Acha uma grade da página (inclusive a que está dentro de uma carta). */
+const findTile = (p, id) => { for (const t of p.tiles) { if (t.id === id) return t; if (t.inner?.id === id) return t.inner; } return undefined; };
 /** Grade ligada: devolve a página e a grade original. */
 function src(t) {
   if (!t?.link) return null;
@@ -378,19 +385,20 @@ function dayTasks(k) {
   return out;
 }
 /** Toque num dia do calendário: eventos do Google + tarefas do Ponto + ir para o dia. */
-function daySheet(k) {
-  let evs = GC.linked() ? GC.cached(k) : [], loading = GC.linked(), err = '';
+function daySheet(k, tile) {
+  const showCals = gcalsOf(tile);
+  let evs = GC.linked() ? (GC.cached(k) || []).filter((e) => showCals.includes(e.cal)) : [], loading = GC.linked(), err = '';
   const d = parse(k);
   const tm = (x) => (x.allDay ? 'dia todo' : x.start.slice(11, 16) + (x.end ? '–' + x.end.slice(11, 16) : ''));
   const draw = () => {
-    const its = dayTasks(k).filter(({ it }) => !catOf(it.cat).nocal);
+    const its = dayTasks(k).filter(({ it }) => inCalT(tile, it));
     return `<div class="shh"><h3>${cap(DIAS[d.getDay()])}, ${d.getDate()} de ${MESES[d.getMonth()]}</h3><button class="lk" data-close>fechar</button></div>
     <button class="btn prim wide" data-dsgo>Ir para o dia</button>
     ${GC.linked() ? `<p class="lab">Agenda</p>${(evs || []).map((x, i) => `<button class="evrow" data-ev="${i}"><i class="gdot" style="background:${esc(x.colorId ? GC.COLORS[x.colorId] : GC.calOf(x.cal)?.color || '#888')}"></i><span class="evt">${esc(tm(x))}</span><span class="evn">${esc(x.title)}</span></button>`).join('') || (loading ? '' : '<p class="muted">Nenhum evento.</p>')}${loading ? '<p class="muted">Buscando eventos…</p>' : ''}${err ? `<p class="muted danger">${esc(err)}</p>` : ''}
       <button class="lk" data-evnew>+ evento</button>` : '<p class="muted">Conecte o Google Agenda em Ajustes para ver eventos aqui.</p>'}
     <p class="lab">Tarefas</p>${its.length ? `<ul class="items dsl">${its.map(({ t, it, p: pg }) => { const c = catOf(it.cat); return `<li class="${it.done ? 'done' : ''}${it.done && c.strike ? ' strike' : ''}"><button class="sym" data-dstog="${pg.id}|${t.id}|${it.id}" aria-label="Concluir ${esc(it.text)}">${svg(c.shape, c.color, filledOf(it), 18)}</button><span class="tx">${esc(it.text)}${pg.id !== 'd-' + k ? `<small class="muted"> · ${esc(pageName(pg))}</small>` : ''}</span></li>`; }).join('')}</ul>` : '<p class="muted">Nenhuma tarefa neste dia.</p>'}`;
   };
-  const load = (redraw) => { if (!GC.linked()) return; loading = true; GC.eventsOf(k).then((x) => { evs = x; err = ''; }).catch((e2) => { err = e2.message; }).finally(() => { loading = false; if (SHEET) redraw(); }); };
+  const load = (redraw) => { if (!GC.linked()) return; loading = true; GC.eventsOf(k, showCals).then((x) => { evs = x.filter((e) => showCals.includes(e.cal)); err = ''; }).catch((e2) => { err = e2.message; }).finally(() => { loading = false; if (SHEET) redraw(); }); };
   openSheet(draw, {
     click(e, redraw) {
       const b = e.target.closest('button'); if (!b) return;
@@ -653,7 +661,7 @@ let snapT = null;
 function snapSoon() {
   clearTimeout(snapT);
   snapT = setTimeout(() => {
-    if (editing || SHEET || document.hidden) return;
+    if (editing || SHEET || document.hidden || LETTER_OPEN.size) return;
     const H = route('');
     if (R.view !== H.view || R.kind !== H.kind || R.key !== H.key) return;
     const n = new Date(), y = n.getFullYear(), m = n.getMonth();
@@ -863,14 +871,14 @@ function pageHTML(p) {
     const d = parse(p.key);
     kick = DIAS[d.getDay()] + (p.key === today() ? ' · hoje' : '');
     title = `${d.getDate()} de ${MESES[d.getMonth()]}`;
-    sub = `<button class="lk" data-go="semana/${p.key}">semana</button> · <button class="lk" data-go="mes/${p.key.slice(0, 7)}">mês</button> · <button class="lk" data-go="ano/${d.getFullYear()}">ano</button>` + (p.key === today() ? '' : ' · <button class="lk" data-go="dia">ir para hoje</button>');
+    sub = `<button class="lk" data-go="semana/${p.key}">semana</button> · <button class="lk" data-go="mes/${p.key.slice(0, 7)}">mês</button> · <button class="lk" data-go="ano/${d.getFullYear()}">ano</button>${periodLinks(p.key)}` + (p.key === today() ? '' : ' · <button class="lk" data-go="dia">ir para hoje</button>');
   } else if (p.kind === 'w') {
     const a = parse(p.key), b = addDays(a, 6);
     title = a.getMonth() === b.getMonth() ? `${a.getDate()} – ${b.getDate()} de ${MESES[a.getMonth()]}` : `${a.getDate()} ${MESES[a.getMonth()].slice(0, 3)} – ${b.getDate()} ${MESES[b.getMonth()].slice(0, 3)}`;
     const now = ymd(weekStartOf(new Date())) === p.key;
     kick = 'semana' + (now ? ' · esta' : '');
     const mid = addDays(a, 3);
-    sub = `<button class="lk" data-go="mes/${ymd(mid).slice(0, 7)}">mês</button> · <button class="lk" data-go="ano/${mid.getFullYear()}">ano</button>` + (now ? '' : ' · <button class="lk" data-go="semana">esta semana</button>');
+    sub = `<button class="lk" data-go="mes/${ymd(mid).slice(0, 7)}">mês</button> · <button class="lk" data-go="ano/${mid.getFullYear()}">ano</button>${periodLinks(ymd(mid))}` + (now ? '' : ' · <button class="lk" data-go="semana">esta semana</button>');
   } else if (p.kind === 'm') {
     const d = parse(p.key + '-01');
     title = cap(MESES[d.getMonth()]); kick = 'mês';
@@ -943,17 +951,97 @@ function editBar(p) {
     <div class="chips">${p.kind === 'p' ? `<button data-pshow aria-pressed="${p.showTitle !== false}">${p.showTitle !== false ? 'Mostrando' : 'Escondido'}</button>` : ''}
       ${['p', 'm', 'g'].map((s) => `<button data-pts="${s}" aria-pressed="${ts === s}">${{ p: 'Pequeno', m: 'Médio', g: 'Grande' }[s]}</button>`).join('')}
       ${['sans', 'serif'].map((f) => `<button data-ptf="${f}" aria-pressed="${((p.kind === 'p' ? p.tf : S.cfg.tf) || 'serif') === f}"${f === 'serif' ? ' class="serif"' : ''}>${f === 'serif' ? 'Serifada' : 'Normal'}</button>`).join('')}</div>
-    <p class="lab">Página</p>
+    ${(homeKey && !isT(p)) || (NT.ready() && !isT(p)) || p.kind === 'p' ? `<p class="lab">Esta página</p>
     <div class="chips">
       ${homeKey && !isT(p) ? (S.cfg.home === homeKey ? '<span class="tag">É a página inicial</span>' : `<button data-home="${homeKey}">Abrir o app aqui</button>`) : ''}
-      ${TPLK[p.kind] ? `<button data-tplsave>Usar como modelo</button><button data-tplapply>Voltar ao modelo</button><a class="btn" href="#modelo/${TPLK[p.kind]}">Editar modelo</a>` : ''}
       ${NT.ready() && !isT(p) ? '<button data-pull>Trazer do Notion…</button>' : ''}
-      <button data-tplpick>Aplicar modelo…</button><button data-tplnew>Salvar como modelo…</button>
-      ${p.kind === 'r' && pOf(p).L ? `<button data-pltpl>Usar como modelo de “${esc(pOf(p).L.name)}”</button>` : ''}
       ${p.kind === 'p' ? '<button data-pdel class="danger">Apagar folha</button>' : ''}
+    </div>` : ''}
+    <p class="lab">Modelos</p>
+    <div class="chips"><button data-tplpick>Aplicar um modelo…</button><button data-tplnew>Salvar como modelo…</button></div>
+    ${TPLK[p.kind] ? `<p class="muted">Modelo padrão ${{ dia: 'do dia', semana: 'da semana', mes: 'do mês', ano: 'do ano' }[TPLK[p.kind]]} (como nascem as páginas novas):</p>
+    <div class="chips"><button data-tplsave>Usar esta página como padrão</button><button data-tplapply>Voltar ao padrão</button><a class="btn" href="#modelo/${TPLK[p.kind]}">Editar o padrão</a></div>` : ''}
+    ${p.kind === 'r' && pOf(p).L ? `<div class="chips"><button data-pltpl>Usar como modelo de “${esc(pOf(p).L.name)}”</button></div>` : ''}
     </div></div>`;
 }
 
+// ---------------- carta: envelope que guarda outra grade ----------------
+const LETTER_OPEN = new Set();
+let LETTER_AT = '';
+async function hashPw(salt, pw) {
+  const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(salt + '|' + pw));
+  return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
+}
+/** Valores iniciais de cada tipo de grade. */
+function initType(t) {
+  if (t.type === 'lista') t.items ||= [];
+  if (t.type === 'texto' && t.text == null) t.text = '';
+  if (t.type === 'habitos') { t.habits ||= S.cfg.habits.map((h) => h.id); t.period ||= 'dia'; }
+  if (t.type === 'contador') { t.counters ||= (S.cfg.counters || []).map((c) => c.id); t.cper ||= 'sempre'; }
+  if (t.type === 'nota' && t.note == null) t.note = '';
+  if (t.type === 'humor') t.mper ||= 'dia';
+  return t;
+}
+function cartaOpts(t) {
+  const open = LETTER_OPEN.has(t.id);
+  return `<p class="lab">Dentro da carta</p><div class="chips">${TYPES.filter(([v]) => v !== 'carta').map(([v, l]) => `<button data-envin="${v}" aria-pressed="${t.inner?.type === v}">${l}</button>`).join('')}</div>
+    ${t.inner ? `<div class="chips"><button data-envinner>Ajustar o que está dentro…</button></div>` : ''}
+    <p class="lab">Cor do envelope</p>${swatches('envc', t.envc)}
+    <p class="lab">Selo</p>${seg('sealk', t.sealk || 'estrela', [['estrela', 'Estrela'], ['simbolo', 'Desenho'], ['letra', 'Letra'], ['nenhum', 'Sem selo']])}
+    ${t.sealk === 'simbolo' ? `<div class="row"><button class="btn" data-sealpick>${t.seals ? svg(t.seals, '#ffffff', true, 18) : ''} escolher desenho…</button></div>` : ''}
+    ${t.sealk === 'letra' ? `<label class="f">Letra ou inicial<input data-sealtxt maxlength="2" value="${esc(t.sealt || '')}" placeholder="V"></label>` : ''}
+    ${t.sealk !== 'nenhum' ? `<p class="lab">Cor do selo</p>${swatches('sealc', t.sealc)}` : ''}
+    ${t.lock ? '<p class="muted">Com senha, um cadeado pequeno aparece no selo (ou no canto, se a carta não tiver selo).</p>' : ''}
+    <p class="lab">Senha</p>
+    ${t.lock ? `<p class="muted">Esta carta tem senha.${open ? '' : ' Para trocar ou tirar, abra a carta primeiro.'}</p>` : '<p class="muted">Sem senha: abre com um toque.</p>'}
+    ${!t.lock || open ? `<div class="row"><input class="grow" type="password" data-envpw placeholder="${t.lock ? 'Nova senha' : 'Senha'}" autocomplete="new-password" aria-label="Senha"><button class="btn" data-envlockset>${t.lock ? 'Trocar' : 'Pôr senha'}</button></div>${t.lock ? '<button class="lk danger" data-envlockrm>tirar a senha</button>' : ''}` : ''}
+    <p class="muted">A senha impede que o conteúdo apareça para quem pegar o app. Ela não criptografa os dados: quem tiver acesso à sua conta ou ao arquivo de cópia ainda consegue ler.</p>`;
+}
+function cartaHTML(t, p) {
+  if (LETTER_AT !== location.hash) { LETTER_OPEN.clear(); LETTER_AT = location.hash; } // trocou de página: as cartas se fecham
+  const open = LETTER_OPEN.has(t.id);
+  if (!open || !t.inner) {
+    const col = t.envc || '#e9dfcf';
+    return `<button class="env${t.lock ? ' locked' : ''}" data-envopen="${t.id}" style="--envc:${esc(col)}" aria-label="Abrir carta">
+      <svg class="envsvg" viewBox="0 0 200 130" preserveAspectRatio="none" aria-hidden="true">
+        <rect x="1" y="1" width="198" height="128" rx="8" class="envbody"/>
+        <path d="M1 128 L84 64 Q100 52 116 64 L199 128" class="envline"/>
+        <path d="M1 3 L88 72 Q100 82 112 72 L199 3" class="envflap"/>
+      </svg>
+      ${sealHTML(t)}
+    </button>`;
+  }
+  const was = editing; editing = false;
+  let inner;
+  try { inner = tileHTML({ ...t.inner, w: 6, h: 0, _innert: true }, p); } finally { editing = was; }
+  return `<div class="letter">${inner}<button class="lk envclose" data-envclose="${t.id}">fechar a carta</button></div>`;
+}
+const LOCK_SVG = (n) => `<svg viewBox="0 0 24 24" width="${n}" height="${n}" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2" fill="currentColor"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2"/></svg>`;
+function sealHTML(t) {
+  const k = t.sealk || 'estrela';
+  if (k === 'nenhum') return t.lock ? `<span class="envlock">${LOCK_SVG(14)}</span>` : '';
+  const col = t.sealc || '#b43a2e';
+  let mark = '✦';
+  if (k === 'simbolo' && t.seals) mark = svg(t.seals, '#ffffff', true, 18);
+  else if (k === 'letra') mark = `<b class="sealtx">${esc((t.sealt || '').slice(0, 2)) || '✦'}</b>`;
+  return `<span class="envseal" style="background:${esc(col)}">${mark}${t.lock ? `<i class="seallock">${LOCK_SVG(10)}</i>` : ''}</span>`;
+}
+function openLetter(t) {
+  if (!t.lock) { LETTER_OPEN.add(t.id); render(); return; }
+  let msg = '';
+  const draw = () => `<div class="shh"><h3>Carta com senha</h3><button class="lk" data-close>cancelar</button></div>
+    <form data-envform><input type="password" data-envtry placeholder="Senha" autocomplete="current-password" aria-label="Senha" style="width:100%"><button class="btn prim wide" type="submit">Abrir</button></form>
+    <p class="msg danger">${esc(msg)}</p>`;
+  const tryOpen = async (redraw) => {
+    const v = SHEET?.bg.querySelector('[data-envtry]')?.value || '';
+    if (await hashPw(t.lock.salt, v) === t.lock.h) { LETTER_OPEN.add(t.id); closeSheet(); render(); }
+    else { msg = 'Senha errada.'; redraw(); setTimeout(() => SHEET?.bg.querySelector('[data-envtry]')?.focus(), 30); }
+  };
+  openSheet(draw, { click() {} });
+  const form = SHEET.bg.querySelector('[data-envform]');
+  SHEET.bg.addEventListener('submit', (e) => { e.preventDefault(); tryOpen(() => { SHEET.bg.querySelector('.sheet').innerHTML = draw(); }); });
+  setTimeout(() => form?.querySelector('input')?.focus(), 60);
+}
 function tileHTML(lt, lp) {
   const S2 = src(lt), t0 = S2 ? S2.t : lt, p = S2 ? S2.p : lp;
   // a grade ligada usa o conteúdo da original, mas tamanho e título próprios
@@ -961,11 +1049,11 @@ function tileHTML(lt, lp) {
   const w = Math.min(lt._cols || 6, Math.max(1, Math.round(+t.w || lt._cols || 6))), h = +t.h || 0;
   const title = t.showTitle && t.title ? `<h2 class="tt ts-${t.tsz || 'm'}${t.tf === 'serif' ? ' serif' : ''}" style="${styleOf(t.tb, t.ti, t.tc)}">${esc(t.title)}</h2>` : '';
   let body = '';
-  if (t.type === 'lista') body = listHTML(t, p);
+  if (t.type === 'lista') body = listHTML(t, p, lp);
   else if (t.type === 'texto') body = `<textarea class="ta${textCls(t)}" data-ta rows="2" style="${styleOf(t.xb, t.xi, t.xc)}" placeholder="${esc(!title && t.title ? t.title : 'Escreva…')}" aria-label="${esc(t.title || 'Texto')}">${esc(t.text)}</textarea>`;
   else if (t.type === 'mes') body = monthHTML(t, p);
   else if (t.type === 'semana') body = weekHTML(t, p);
-  else if (t.type === 'habitos') body = habitsHTML(t, p);
+  else if (t.type === 'habitos') body = habitsHTML(t, lp);
   else if (t.type === 'relogio') body = clockHTML(t);
   else if (t.type === 'contagem') body = countHTML(t);
   else if (t.type === 'contador') body = counterHTML(t, lp);
@@ -974,12 +1062,13 @@ function tileHTML(lt, lp) {
   else if (t.type === 'humor') body = moodHTML(t, lp);
   else if (t.type === 'timer') body = timerHTML(t);
   else if (t.type === 'resumo') body = resumoHTML(t, lp);
+  else if (t.type === 'carta') body = cartaHTML(t, lp);
   if (lt.link && !S2) body = `<p class="muted">A grade ligada foi apagada. ${editing ? 'Toque em ⋯ para desligar.' : ''}</p>`;
   if (S2 && editing) body = `<button class="lk linkb" data-golink>ligada a: ${esc(linkLabel(S2.p, S2.t))} ›</button>` + body;
   const ov = h ? (t.ov || 'rola') : 'cresce';
   const zoomed = ZOOM === t.id;
   const fitW = lt.fitW || 'quebra', scale = fitW === 'encolhe' || (h && ov === 'encolhe');
-  return `<section class="tile ty-${t.type}${t.type === 'lista' && ADDING === lt.id ? ' adding' : ''}${h ? ' fixh ov-' + ov : ''}${editing ? ' ed' : ''}${zoomed ? ' zoomed' : ''}${scale ? ' scalefit' : ''}${fitW === 'rola' ? ' xscroll' : ''}${fitW === 'encolhe' ? ' wfit' : ''}${hasCompact(t) ? ' cp-' + (lt.compact || 'auto') : ''}${lt.fitAlign === 'centro' ? ' fcenter' : ''}${lt.fitAlignH === 'centro' ? ' hcenter' : ''}${fitW === 'quebra' ? ' wfill' : ''}" data-tile="${t.id}" style="--w:${w};${h ? `--h:${h};` : ''}--fw:${h || 2};">
+  return `<section class="tile${lt._innert || lt.isInner ? ' innert' : ''} ty-${t.type}${t.type === 'lista' && ADDING === lt.id ? ' adding' : ''}${h ? ' fixh ov-' + ov : ''}${editing ? ' ed' : ''}${zoomed ? ' zoomed' : ''}${scale ? ' scalefit' : ''}${fitW === 'rola' ? ' xscroll' : ''}${fitW === 'encolhe' ? ' wfit' : ''}${hasCompact(t) ? ' cp-' + (lt.compact || 'auto') : ''}${lt.fitAlign === 'centro' ? ' fcenter' : ''}${lt.fitAlignH === 'centro' ? ' hcenter' : ''}${fitW === 'quebra' ? ' wfill' : ''}" data-tile="${t.id}" style="--w:${w};${h ? `--h:${h};` : ''}--fw:${h || 2};">
     ${editing ? `<button class="tmenu" data-tmenu aria-label="Ajustar grade">${ICON.dots}</button><button class="tgrip" data-tgrip aria-label="Arrastar para mover">${ICON.grip}</button><span class="rz rz-r" data-rz="r" aria-hidden="true"></span><span class="rz rz-b" data-rz="b" aria-hidden="true"></span><span class="rz rz-c" data-rz="c" aria-hidden="true"></span>` : ''}${zoomed ? `<button class="tmenu" data-unzoom aria-label="Fechar">${ICON.ok}</button>` : ''}${!editing && lt.sendBtn && t.type === 'lista' && NT.ready() ? `<button class="tsendb" data-tsendb aria-label="Enviar ao Notion o que esta grade mostra" title="Enviar ao Notion">${ICON.send || '↗'}</button>` : ''}${title}<div class="tb">${scale ? `<div class="tbi">${body}</div>` : body}</div>${h && ov === 'ampliar' && !zoomed ? `<button class="zoomb" data-zoom aria-label="Ampliar grade">${ICON.zoom}</button>` : ''}</section>`;
 }
 
@@ -997,6 +1086,30 @@ function marker(t, it, i) {
 }
 /** O que a grade mostra: filtro e ordem configurados no lápis. */
 /** Dia de referência da página (para filtros "dia da página" e "segunda desta semana"). */
+/** Escolha, por calendário, dos tipos de tarefa (símbolos) e das agendas do Google que aparecem nele. */
+function calPick(t) {
+  const own = !!t.calCats, def = t.type === 'semana' ? 'todos os tipos' : 'os marcados em Ajustes › Símbolos';
+  const cats = S.cfg.cats.map((c) => `<button data-ccat="${c.id}" aria-pressed="${inCalT(t, { cat: c.id })}">${svg(c.shape, c.color, inCalT(t, { cat: c.id }), 14)} ${esc(c.name)}</button>`).join('');
+  const g = S.cfg.gcal || {};
+  const gc = GC.linked() && g.list?.length ? `<p class="lab">Agendas do Google neste calendário</p><div class="chips">${g.list.map((c) => `<button data-cgcal="${esc(c.id)}" aria-pressed="${gcalsOf(t).includes(c.id)}"><i class="gdot" style="background:${esc(c.color || '#888')}"></i>${esc(c.name)}</button>`).join('')}${t.gcals ? '<button class="lk" data-cgcal="*">usar as dos Ajustes</button>' : ''}</div>` : '';
+  return `<p class="lab">Tipos de tarefa neste calendário</p><div class="chips">${cats}${own ? '<button class="lk" data-ccat="*">voltar ao padrão</button>' : ''}</div>
+    <p class="muted">${own ? 'Escolha própria deste calendário.' : `Sem escolha própria: mostra ${def}.`}</p>${gc}`;
+}
+/** Só os símbolos marcados com "aparecer nos calendários" entram nos calendários (o padrão é não entrar). */
+const inCal = (it) => catOf(it.cat).cal === true;
+/** Cada calendário pode escolher os próprios tipos de tarefa (t.calCats); sem escolha, segue o padrão. */
+const inCalT = (t, it) => (t?.calCats ? t.calCats.includes(it.cat) : t?.type === 'semana' ? true : inCal(it));
+/** Agendas do Google de um calendário (t.gcals); sem escolha, as dos Ajustes. */
+const gcalsOf = (t) => (t?.gcals?.length ? t.gcals : S.cfg.gcal?.cals || []);
+/** Atalhos no topo para o período de cada lista que contém o dia (ex.: "Q4"). */
+const periodLinks = (k) => PLISTS().map((L) => { const P = pitems(L).find((x) => x.start <= k && k <= x.end); return P ? ` · <button class="lk" data-go="periodo/${L.id}/${P.id}">${esc(P.name || L.name)}</button>` : ''; }).join('');
+/** Período de uma lista de períodos que contém o dia da página (ou o próprio período, numa página de período). */
+function periodFor(listId, p) {
+  const L = plist(listId); if (!L) return null;
+  if (p?.kind === 'r') { const { L: L2, P } = pOf(p); if (L2?.id === listId && P) return [P.start, P.end]; }
+  const k = ctxDay(p), P = pitems(L).find((x) => x.start <= k && k <= x.end);
+  return P ? [P.start, P.end, P] : null;
+}
 function ctxDay(p) {
   if (!p) return today();
   if (p.kind === 'r') return ymd(ctxDate(p));
@@ -1021,6 +1134,11 @@ function dueMatch(f, it, p) {
   if (f.due === 'semana') { const wk = pullBounds().map(ymd); return !!(it.due && it.due >= wk[0] && it.due <= wk[1]); }
   if (f.due === 'atrasadas') return !!(it.due && it.due < td && !it.done);
   if (f.due === 'pagina') return it.due === ctxDay(p);
+  if (f.due === 'pmes') return !!it.due && it.due.slice(0, 7) === ctxDay(p).slice(0, 7);
+  if (f.due === 'pano') return !!it.due && it.due.slice(0, 4) === ctxDay(p).slice(0, 4);
+  if (f.due.startsWith('pper:')) { const r = periodFor(f.due.slice(5), p); return !!(r && it.due && it.due >= r[0] && it.due <= r[1]); }
+  if (f.due === 'data') return !!f.d1 && it.due === f.d1;
+  if (f.due === 'entre') { const [a, b] = [f.d1 || '0000', f.d2 || '9999'].sort(); return !!(it.due && it.due >= a && it.due <= b); }
   if (f.due === 'psemana') { const a = ymd(weekStartOf(parse(ctxDay(p)))), b = ymd(addDays(parse(a), 6)); return !!(it.due && it.due >= a && it.due <= b); }
   if (f.due.startsWith('wd')) return it.due === wdDate(p, f.due.slice(2));
   return true;
@@ -1065,6 +1183,10 @@ function inheritFilter(it, f) {
   if ((f.due === 'hoje' || f.due === 'semana' || f.due === 'com') && !it.due) it.due = today();
   if ((f.due === 'pagina' || f.due === 'psemana') && !it.due) it.due = ctxDay(cur);
   if (f.due?.startsWith('wd') && !it.due) it.due = wdDate(cur, f.due.slice(2));
+  if (['pmes', 'pano'].includes(f.due) && !it.due) it.due = ctxDay(cur);
+  if (f.due?.startsWith('pper:') && !it.due) { const r = periodFor(f.due.slice(5), cur); const k = ctxDay(cur); it.due = r ? (k >= r[0] && k <= r[1] ? k : r[0]) : k; }
+  if (f.due === 'data' && !it.due && f.d1) it.due = f.d1;
+  if (f.due === 'entre' && !it.due) { const k = ctxDay(cur); it.due = f.d1 && k < f.d1 ? f.d1 : f.d2 && k > f.d2 ? f.d2 : k; }
   for (const [pid, val] of Object.entries(f.pf || {})) {
     if (val === '' || val == null) continue;
     const pr = S.cfg.props.find((x) => x.id === pid); if (!pr) continue;
@@ -1079,9 +1201,9 @@ function propText(it, pr) {
   if (v === '' || v == null) return '';
   return pr.type === 'data' ? fmtShort(v) : String(v);
 }
-function listHTML(t, p) {
+function listHTML(t, p, shown = p) {
   const c = catOf(t.addCat), ls = t.ls || 'simbolos';
-  const vis = visibleItems(t, p);
+  const vis = visibleItems(t, shown); // filtros como "dia da página" valem para a página que está MOSTRANDO a lista
   const items = vis.map((it, i) => {
     const k = catOf(it.cat);
     const strike = ls === 'simbolos' ? k.strike : t.lstrike !== false;
@@ -1097,10 +1219,10 @@ function listHTML(t, p) {
 }
 
 /** Calendário numa página de período: só os dias do período (mês a mês ou todos de uma vez). */
-function periodCalHTML(t, p) {
-  const [A, B] = pageRange(p), td = today(), ws = S.cfg.weekStart || 0, show = t.calShow || 'simbolos';
+function periodCalHTML(t, p, range) {
+  const [A, B] = range || pageRange(p), td = today(), ws = S.cfg.weekStart || 0, show = t.calShow || 'simbolos';
   const cell = (k, label) => {
-    const its = dayItems(k).filter(({ it }) => !catOf(it.cat).nocal);
+    const its = dayItems(k).filter(({ it }) => inCalT(t, it));
     const dots = show === 'simbolos' ? its.slice(0, 4).map(({ it }) => { const c = catOf(it.cat); return svg(c.shape, c.color, filledOf(it), 8); }).join('') + (its.length > 4 ? '<i>+</i>' : '') : '';
     const txt = show === 'texto' ? its.slice(0, 3).map(({ it }) => `<span class="${filledOf(it) && !catOf(it.cat).fix ? 'dn' : ''}">${esc(it.text)}</span>`).join('') : '';
     return `<button class="cd${its.length ? ' has' : ''}${k === td ? ' now' : ''}${show === 'texto' ? ' wt' : ''}" ${t.calClick !== 'dia' ? `data-calday="${k}"` : `data-go="dia/${k}"`}><b>${label}</b>${show === 'simbolos' ? `<span class="dots">${dots}</span>` : show === 'texto' ? `<span class="ctx">${txt}</span>` : ''}</button>`;
@@ -1117,7 +1239,7 @@ function periodCalHTML(t, p) {
     return `<div class="ch"><span class="chl">${fmtR2(A, B)}</span></div>${dows}<div class="days">${cells}</div>`;
   }
   const a = parse(A), b = parse(B), months = (b.getFullYear() - a.getFullYear()) * 12 + b.getMonth() - a.getMonth();
-  const base = ctxDate(p), i0 = (base.getFullYear() - a.getFullYear()) * 12 + base.getMonth() - a.getMonth();
+  const base0 = ctxDate(p), base = ymd(base0) < A || ymd(base0) > B ? parse(A) : base0, i0 = (base.getFullYear() - a.getFullYear()) * 12 + base.getMonth() - a.getMonth();
   const mi = Math.max(0, Math.min(months, i0 + (OFF[t.id] || 0)));
   const first = new Date(a.getFullYear(), a.getMonth() + mi, 1, 12), n = lastOf(first), blanks = (first.getDay() - ws + 7) % 7;
   let cells = '';
@@ -1125,7 +1247,35 @@ function periodCalHTML(t, p) {
   for (let d = 1; d <= n; d++) { const k = ymd(new Date(first.getFullYear(), first.getMonth(), d, 12)); cells += k < A || k > B ? '<span class="cd out"></span>' : cell(k, d); }
   return `<div class="ch"><button class="ib sm" data-off="-1" aria-label="Mês anterior"${mi <= 0 ? ' disabled' : ''}>${ICON.l}</button><span class="chl">${cap(MESES[first.getMonth()])}${first.getFullYear() !== new Date().getFullYear() ? ' ' + first.getFullYear() : ''}</span><button class="ib sm" data-off="1" aria-label="Próximo mês"${mi >= months ? ' disabled' : ''}>${ICON.r}</button></div>${dows}<div class="days">${cells}</div>`;
 }
+/** Calendário "só o dia", como na agenda: eventos em ordem e as tarefas marcadas para o calendário. */
+const GC_FETCHED = new Map();
+function dayCalHTML(t, p) {
+  const k = ymd(addDays(parse(ctxDay(p)), OFF[t.id] || 0)), d = parse(k), td = today();
+  const cals = gcalsOf(t), fk = k + '|' + cals.join(',');
+  let evs = GC.linked() ? (GC.cached(k) || []).filter((e) => cals.includes(e.cal)) : [];
+  if (GC.linked() && navigator.onLine && (!GC_FETCHED.has(fk) || Date.now() - GC_FETCHED.get(fk) > 10 * 60000)) {
+    GC_FETCHED.set(fk, Date.now());
+    GC.eventsOf(k, cals).then(() => renderSoon()).catch(() => {});
+  }
+  const tm = (x) => (x.allDay ? 'dia todo' : x.start.slice(11, 16));
+  const end = (x) => (x.allDay || !x.end ? '' : x.end.slice(11, 16));
+  const its = dayTasks(k).filter(({ it }) => inCalT(t, it));
+  const now = k === td ? new Date().toTimeString().slice(0, 5) : '';
+  let nowShown = !now;
+  const evRows = evs.map((x, i) => {
+    let line = '';
+    if (!nowShown && !x.allDay && x.start.slice(11, 16) > now) { nowShown = true; line = `<div class="nowline"><span>${now}</span></div>`; }
+    return line + `<button class="agev" data-calev="${k}|${i}"><span class="agt">${esc(tm(x))}${end(x) ? `<small>${esc(end(x))}</small>` : ''}</span><i class="agbar" style="background:${esc(x.colorId ? GC.COLORS[x.colorId] : GC.calOf(x.cal)?.color || '#888')}"></i><span class="agn">${esc(x.title)}${x.location ? `<small>${esc(x.location)}</small>` : ''}</span></button>`;
+  }).join('') + (!nowShown && evs.length ? `<div class="nowline"><span>${now}</span></div>` : '');
+  const tasks = its.map(({ t: lt, it, p: pg }) => { const c = catOf(it.cat); return `<li class="${it.done ? 'done' : ''}${it.done && c.strike ? ' strike' : ''}"><button class="sym" data-dstog2="${pg.id}|${lt.id}|${it.id}" aria-label="Concluir ${esc(it.text)}">${svg(c.shape, c.color, filledOf(it), 16)}</button><span class="tx">${esc(it.text)}</span></li>`; }).join('');
+  return `<div class="ch"><button class="ib sm" data-off="-1" aria-label="Dia anterior">${ICON.l}</button><button class="chl" data-calday="${k}">${cap(DIAS3[d.getDay()])}, ${d.getDate()} ${MESES[d.getMonth()].slice(0, 3)}${k === td ? ' · hoje' : ''}</button><button class="ib sm" data-off="1" aria-label="Próximo dia">${ICON.r}</button></div>
+    <div class="agenda">${GC.linked() ? evRows || '<p class="muted">Nenhum evento.</p>' : '<p class="muted">Conecte o Google Agenda em Ajustes para ver os eventos.</p>'}
+    ${tasks ? `<ul class="items agtasks">${tasks}</ul>` : ''}
+    ${GC.linked() ? `<button class="lk" data-calnew="${k}">+ evento</button>` : ''}</div>`;
+}
 function monthHTML(t, p) {
+  if (t.cview === 'dia') return dayCalHTML(t, p);
+  if (t.plist) { const r = periodFor(t.plist, p); if (r) return periodCalHTML(t, p, r.slice(0, 2)) + (r[2] ? `<p class="pcalname">${esc(r[2].name || '')}</p>` : ''); return `<p class="muted">Nenhum período de “${esc(plist(t.plist)?.name || '')}” inclui este dia. Crie em Ajustes › Períodos.</p>`; }
   if (p.kind === 'r' && pOf(p).P) return periodCalHTML(t, p);
   const base = ctxDate(p), off = OFF[t.id] || 0;
   const first = new Date(base.getFullYear(), base.getMonth() + off, 1, 12);
@@ -1135,7 +1285,7 @@ function monthHTML(t, p) {
   for (let i = 0; i < blanks; i++) cells += '<span></span>';
   for (let d = 1; d <= n; d++) {
     const k = ymd(new Date(first.getFullYear(), first.getMonth(), d, 12));
-    const its = dayItems(k).filter(({ it }) => !catOf(it.cat).nocal);
+    const its = dayItems(k).filter(({ it }) => inCalT(t, it));
     const show = t.calShow || 'simbolos';
     const dots = show === 'simbolos' ? its.slice(0, 4).map(({ it }) => { const c = catOf(it.cat); return svg(c.shape, c.color, filledOf(it), 8); }).join('') + (its.length > 4 ? '<i>+</i>' : '') : '';
     const txt = show === 'texto' ? its.slice(0, 3).map(({ it }) => `<span class="${filledOf(it) && !catOf(it.cat).fix ? 'dn' : ''}">${esc(it.text)}</span>`).join('') : '';
@@ -1154,7 +1304,7 @@ function weekHTML(t, p) {
   let rows = '';
   for (let i = 0; i < 7; i++) {
     const d = addDays(a, i), k = ymd(d);
-    const its = dayItems(k).filter(({ it }) => !catOf(it.cat).nocal).map(({ t: lt, it }) => { const c = catOf(it.cat); return `<li class="${it.done ? 'done' : ''}${it.done && c.strike ? ' strike' : ''}"><button class="sym xs" data-wtog="${k}|${lt.id}|${it.id}" aria-label="Concluir ${esc(it.text)}">${svg(c.shape, c.color, filledOf(it), 14)}</button><span>${esc(it.text)}</span></li>`; }).join('');
+    const its = dayItems(k).filter(({ it }) => inCalT(t, it)).map(({ t: lt, it }) => { const c = catOf(it.cat); return `<li class="${it.done ? 'done' : ''}${it.done && c.strike ? ' strike' : ''}"><button class="sym xs" data-wtog="${k}|${lt.id}|${it.id}" aria-label="Concluir ${esc(it.text)}">${svg(c.shape, c.color, filledOf(it), 14)}</button><span>${esc(it.text)}</span></li>`; }).join('');
     rows += `<div class="wd${k === td ? ' now' : ''}"><button class="wl" ${t.calClick !== 'dia' ? `data-calday="${k}"` : `data-go="dia/${k}"`}><span>${DIAS3[d.getDay()]}</span><b>${d.getDate()}</b></button>
       <div class="wc"><ul>${its}</ul>${WADD === k ? `<input class="addin" data-waddin="${k}" placeholder="Adicionar em ${DIAS[d.getDay()]}…" enterkeyhint="enter" autocomplete="off">` : ''}</div>
       <button class="ib sm wadd" data-wadd="${k}" aria-label="Adicionar em ${DIAS[d.getDay()]}">+</button></div>`;
@@ -1502,6 +1652,15 @@ function bookHTML(b) {
 // ---------------- ajustes ----------------
 const STATUS = { local: 'Só neste aparelho', conectando: 'Conectando…', sincronizando: 'Sincronizando…', salvando: 'Salvando…', ok: 'Tudo salvo na conta', offline: 'Sem internet — salvo no aparelho', erro: 'Erro ao sincronizar' };
 const listOf = (kind) => (kind === 'cats' ? S.cfg.cats : kind === 'counters' ? (S.cfg.counters ||= []) : S.cfg.habits);
+const ER_OPEN = new Set();
+view.addEventListener('toggle', (e) => { const id = e.target.dataset?.erm; if (id) e.target.open ? ER_OPEN.add(id) : ER_OPEN.delete(id); }, true);
+/** Resumo de como um símbolo se comporta (aparece fechado; toque para ver as opções). */
+function catSummary(c) {
+  const bits = [c.fix === 'vazio' ? 'sempre vazado' : c.fix === 'cheio' ? 'sempre preenchido' : 'conclui ao tocar'];
+  if (c.strike) bits.push('risca'); if (c.tcol) bits.push('texto na cor'); if (c.b) bits.push('negrito'); if (c.i) bits.push('itálico');
+  bits.push(c.cal ? 'aparece nos calendários' : 'fora dos calendários');
+  return bits.join(' · ');
+}
 function editorRows(kind) {
   const list = listOf(kind);
   return list.map((c) => `<div class="er" data-er="${kind}|${c.id}">
@@ -1512,9 +1671,9 @@ function editorRows(kind) {
 
     ${kind === 'cats' ? `<label class="sc" title="Atalho: escreva /atalho e espaço numa lista">/<input data-ershort value="${esc(c.short || '')}" placeholder="atalho" maxlength="12" autocapitalize="off" autocomplete="off" spellcheck="false" aria-label="Atalho"></label>` : ''}
     <button class="ib sm" data-erdel aria-label="Apagar">×</button>
-    ${kind === 'cats' ? `<div class="ckr"><span class="muted">Ao tocar no símbolo:</span><select data-erfix aria-label="Comportamento">${[['', 'concluir (vazado → preenchido)'], ['vazio', 'nada: sempre vazado'], ['cheio', 'nada: sempre preenchido']].map(([v, l]) => `<option value="${v}"${(c.fix || '') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>` : ''}
+    ${kind === 'cats' ? `<details class="erm" data-erm="${c.id}"${ER_OPEN.has(c.id) ? ' open' : ''}><summary>${catSummary(c)}</summary><div class="ckr"><span class="muted">Ao tocar no símbolo:</span><select data-erfix aria-label="Comportamento">${[['', 'concluir (vazado → preenchido)'], ['vazio', 'nada: sempre vazado'], ['cheio', 'nada: sempre preenchido']].map(([v, l]) => `<option value="${v}"${(c.fix || '') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div><div class="ckr"><span class="muted">Quando escrito:</span>${[['strike', 'riscar ao concluir'], ['tcol', 'texto na cor'], ['b', 'negrito'], ['i', 'itálico'], ['cal', 'aparecer nos calendários']].map(([f, l]) => `<label class="ck"><input type="checkbox" data-erflag="${f}" ${c[f] ? 'checked' : ''}> ${l}</label>`).join('')}</div></details>` : ''}
     ${kind === 'counters' ? `<div class="ckr goals"><span class="muted">Metas:</span>${[['dia', 'por dia'], ['semana', 'por semana'], ['mes', 'por mês'], ['ano', 'por ano'], ['sempre', 'no total']].map(([per, l]) => `<label class="sc">${l}<input data-ergoalp="${per}" value="${esc(c.goals ? c.goals[per] ?? '' : per === 'sempre' ? c.goal || '' : '')}" inputmode="numeric" placeholder="—" aria-label="Meta ${l}"></label>`).join('')}</div>` : ''}
-    ${kind === 'cats' ? `<div class="ckr"><span class="muted">Quando escrito:</span>${[['strike', 'riscar ao concluir'], ['tcol', 'texto na cor'], ['b', 'negrito'], ['i', 'itálico'], ['nocal', 'não mostrar nos calendários']].map(([f, l]) => `<label class="ck"><input type="checkbox" data-erflag="${f}" ${c[f] ? 'checked' : ''}> ${l}</label>`).join('')}</div>` : ''}</div>`).join('');
+  </div>`).join('');
 }
 const TYPE_PT = { date: 'data', rich_text: 'texto', select: 'seleção', multi_select: 'várias seleções', status: 'status', checkbox: 'caixinha', number: 'número', relation: 'relação', url: 'link', email: 'e-mail', phone_number: 'telefone', people: 'pessoas', formula: 'fórmula do Notion', rollup: 'rollup', title: 'título', files: 'arquivos', created_time: 'criado em', last_edited_time: 'editado em', unique_id: 'ID', created_by: 'criado por', last_edited_by: 'editado por', button: 'botão', verification: 'verificação' };
 const READONLY = ['formula', 'rollup', 'created_time', 'last_edited_time', 'unique_id', 'created_by', 'last_edited_by', 'button', 'verification', 'title'];
@@ -1716,8 +1875,8 @@ function closeSheet() {
 const seg = (attr, cur, opts) => `<div class="seg">${opts.map(([v, l]) => `<button data-${attr}="${v}" aria-pressed="${String(cur) === String(v)}">${l}</button>`).join('')}</div>`;
 const swatches = (key, curV) => `<div class="sws"><button class="sw none" data-col="${key}|" aria-pressed="${!curV}" aria-label="Padrão"></button>${COLORS.map(([c, n]) => `<button class="sw" style="background:${c}" data-col="${key}|${c}" aria-pressed="${curV === c}" aria-label="${n}"></button>`).join('')}</div>`;
 
-const TYPES = [['lista', 'Lista'], ['texto', 'Texto para escrever'], ['nota', 'Texto fixo'], ['imagem', 'Imagem'], ['mes', 'Calendário do mês'], ['semana', 'Semana'], ['habitos', 'Hábitos'], ['contador', 'Contador'], ['humor', 'Humor'], ['resumo', 'Resumo'], ['timer', 'Timer / Pomodoro'], ['relogio', 'Relógio'], ['contagem', 'Contagem regressiva']];
-const TYPE_NAME = { lista: 'lista', texto: 'texto', nota: 'texto fixo', imagem: 'imagem', mes: 'mês', semana: 'semana', habitos: 'hábitos', contador: 'contador', humor: 'humor', resumo: 'resumo', timer: 'timer', relogio: 'relógio', contagem: 'contagem' };
+const TYPES = [['carta', 'Carta (envelope)'], ['lista', 'Lista'], ['texto', 'Texto para escrever'], ['nota', 'Texto fixo'], ['imagem', 'Imagem'], ['mes', 'Calendário do mês'], ['semana', 'Semana'], ['habitos', 'Hábitos'], ['contador', 'Contador'], ['humor', 'Humor'], ['resumo', 'Resumo'], ['timer', 'Timer / Pomodoro'], ['relogio', 'Relógio'], ['contagem', 'Contagem regressiva']];
+const TYPE_NAME = { carta: 'carta', lista: 'lista', texto: 'texto', nota: 'texto fixo', imagem: 'imagem', mes: 'mês', semana: 'semana', habitos: 'hábitos', contador: 'contador', humor: 'humor', resumo: 'resumo', timer: 'timer', relogio: 'relógio', contagem: 'contagem' };
 function pageName(p) {
   if (p.kind === 'p') { const b = S.cfg.books.find((x) => x.sheets.includes(p.id)); return (b ? b.name + ' › ' : '') + (p.title || 'Sem título'); }
   if (p.kind === 'd') { const d = parse(p.key); return `Dia ${d.getDate()}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`; }
@@ -1739,17 +1898,23 @@ function linkOptions(p, t) {
     return opts ? `<optgroup label="${esc(pageName(pg))}">${opts}</optgroup>` : '';
   }).join('');
 }
+// seções da folha de ajustes da grade (lembra quais estão abertas entre um toque e outro)
+const TS_OPEN = new Set(['conteudo']);
+const tsec = (k, label, html, hide) => (hide === 'hide' || !String(html).replace(/<!--.*?-->/g, '').trim() ? '' : `<details class="ts" data-ts="${k}"${TS_OPEN.has(k) ? ' open' : ''}><summary>${label}</summary><div class="tsb">${html}</div></details>`);
+const TYPE_GROUPS = [['Escrever', ['lista', 'texto', 'nota', 'imagem', 'carta']], ['Tempo', ['mes', 'semana', 'relogio', 'timer', 'contagem']], ['Acompanhar', ['habitos', 'contador', 'humor', 'resumo']]];
+function typeChips(t) {
+  const name = Object.fromEntries(TYPES);
+  return TYPE_GROUPS.map(([g, vs]) => `<p class="lab">${g}</p><div class="chips types">${vs.filter((v) => name[v] && !(t.isInner && v === 'carta')).map((v) => `<button data-type="${v}" aria-pressed="${t.type === v}">${name[v]}</button>`).join('')}</div>`).join('');
+}
 function tileSheet(tid) {
   const p = cur, t = findTile(p, tid);
   if (!t) return;
+  if (!t.type || (t.type === 'texto' && !t.text && !t.title)) TS_OPEN.add('tipo');
+  if (t.type === 'lista' && (filtered(t) || (t.sort && t.sort !== 'manual'))) TS_OPEN.add('filtro');
   const draw = () => `<div class="shh"><h3>Grade</h3><button class="lk" data-close>pronto</button></div>
-    <label class="f">Título ou pergunta<input data-ttl value="${esc(t.title)}" placeholder="Ex.: Pelo que sou grata hoje?"></label>
-    <div class="row">${seg('show', t.showTitle ? 1 : 0, [[1, 'Mostrar título'], [0, 'Sem título']])}</div>
-    ${t.showTitle ? `<div class="row">${seg('tf', t.tf || 'sans', [['sans', 'Normal'], ['serif', '<span class="serif">Serifada</span>']])}</div><div class="row">${seg('tsz', t.tsz || 'm', [['p', 'P'], ['m', 'M'], ['g', 'G']])}<div class="seg"><button data-fmt="tb" aria-pressed="${!!t.tb}"><b>N</b></button><button data-fmt="ti" aria-pressed="${!!t.ti}"><i>I</i></button></div></div>${swatches('tc', t.tc)}` : '<p class="muted">Sem título a grade começa direto no conteúdo. O texto acima vira a dica do campo.</p>'}
-    <p class="lab">Ligar a uma grade de outra página</p>
-    <select data-tlink aria-label="Grade ligada"><option value="">Não ligada (conteúdo próprio)</option>${linkOptions(p, t)}</select>
-    <p class="muted">${t.link ? 'Esta grade mostra e edita o conteúdo da original: o que mudar aqui muda lá. Tamanho e título continuam desta página.' : 'Ligada, ela mostra a mesma lista, texto ou contador de outra página, e tudo que você muda vale para as duas.'}</p>
-    ${t.link ? '' : `<p class="lab">Tipo</p><div class="chips types">${TYPES.map(([v, l]) => `<button data-type="${v}" aria-pressed="${t.type === v}">${l}</button>`).join('')}</div>`}
+    ${tsec('tipo', `Tipo: ${(TYPES.find(([v]) => v === t.type) || [, t.type])[1]}`, typeChips(t), t.link ? 'hide' : '')}
+    ${tsec('conteudo', 'Conteúdo', `
+    ${t.type === 'carta' ? cartaOpts(t) : ''}
     ${t.type === 'resumo' ? `<p class="lab">Período</p>${seg('rper', t.rper || '', [['', 'O da página'], ['dia', 'Dia'], ['semana', 'Semana'], ['mes', 'Mês'], ['ano', 'Ano']])}
       <p class="lab">Mostrar</p><div class="chips">${[['tarefas', 'Tarefas'], ['habitos', 'Hábitos'], ['contadores', 'Contadores'], ['humor', 'Humor']].map(([k, l]) => `<button data-rshow="${k}" aria-pressed="${(t.rshow || {})[k] !== false}">${l}</button>`).join('')}</div>` : ''}
     ${t.type === 'contador' ? `<p class="lab">Mostrar</p>${seg('cper', t.cper || 'sempre', [['dia', 'Do dia'], ['semana', 'Soma da semana'], ['mes', 'Soma do mês'], ['ano', 'Soma do ano'], ['sempre', 'Total']])}
@@ -1767,12 +1932,19 @@ function tileSheet(tid) {
       ${NT.linked() && NT.conns().length ? `<p class="lab">Notion</p>
         <select data-tndb aria-label="Banco do Notion desta grade"><option value=""${!NT.connFor(t) ? ' selected' : ''}>Só no app (sem Notion)</option>${NT.conns().map((c) => `<option value="${c.id}"${t.ndb === c.id ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
         ${NT.connFor(t) ? `<p class="muted">${NT.connFor(t).auto === false ? 'Este banco só recebe quando você manda.' : 'Tudo que entra nesta grade vai para lá.'}</p><div class="chips"><button data-tpull>Trazer…</button><button data-tsend>Enviar…</button></div>` : ''}` : ''}` : ''}
-    ${t.type === 'lista' ? `<details class="help"${t.flt || t.sort ? ' open' : ''}><summary>Filtro e ordem${t.link ? ' (só desta grade)' : ''}</summary>
+    ${t.type === 'lista' ? `<details class="help" data-ts="filtro"${TS_OPEN.has('filtro') ? ' open' : ''}><summary>Filtro e ordem${t.link ? ' (só desta grade)' : ''}</summary>
         <p class="lab">Mostrar</p>${seg('fst', t.flt?.st || 'todas', [['todas', 'Todas'], ['afazer', 'A fazer'], ['feitas', 'Feitas']])}
         <p class="lab">Só estes símbolos</p><div class="chips cats">${S.cfg.cats.map((c) => `<button data-fcat="${c.id}" aria-pressed="${!!t.flt?.cats?.includes(c.id)}">${svg(c.shape, c.color, false, 16)} ${esc(c.name)}</button>`).join('')}</div>
-        <p class="lab">Data</p>${seg('fdue', t.flt?.due || '', [['', 'Qualquer'], ['com', 'Com data'], ['sem', 'Sem data'], ['hoje', 'Hoje'], ['semana', 'Esta semana'], ['atrasadas', 'Atrasadas'], ['pagina', 'Dia da página'], ['psemana', 'Semana da página']])}
-        <p class="muted">Dia da página: cada dia mostra o que tem a data dele (bom para o modelo do dia). Ou escolha um dia da semana da página:</p>
+        <p class="lab">Data</p>${seg('fdue', ['data', 'entre'].includes(t.flt?.due) || /^(pagina|psemana|pmes|pano|pper:|wd)/.test(t.flt?.due || '') ? '-' : t.flt?.due || '', [['', 'Qualquer'], ['com', 'Com data'], ['sem', 'Sem data'], ['hoje', 'Hoje'], ['semana', 'Esta semana'], ['atrasadas', 'Atrasadas']])}
+        <p class="lab">Relativo à página que mostra esta lista</p>
+        ${seg('fdue', t.flt?.due || '', [['pagina', 'Dia dela'], ['psemana', 'Semana dela'], ['pmes', 'Mês dela'], ['pano', 'Ano dela']])}
+        ${PLISTS().length ? `<div class="chips">${PLISTS().map((L) => `<button data-fdue="pper:${L.id}" aria-pressed="${t.flt?.due === 'pper:' + L.id}">Período: ${esc(L.name || 'Períodos')}</button>`).join('')}</div>` : ''}
+        <p class="muted">Num modelo, cada página nova mostra o que tem data no dia, semana, mês, ano ou período dela. Ou escolha um dia da semana dela:</p>
         <div class="chips wdc">${WD1.map((l, i) => `<button data-fdue="wd${i}" aria-pressed="${t.flt?.due === 'wd' + i}" aria-label="${WDN[i]}">${l}</button>`).join('')}</div>
+        <p class="lab">Datas fixas</p>
+        ${seg('fdue', t.flt?.due || '', [['data', 'Uma data'], ['entre', 'Entre duas datas']])}
+        ${t.flt?.due === 'data' ? `<label class="f">Data<input type="date" data-fd1 value="${esc(t.flt.d1 || '')}"></label>` : ''}
+        ${t.flt?.due === 'entre' ? `<div class="row"><label class="f grow">De<input type="date" data-fd1 value="${esc(t.flt.d1 || '')}"></label><label class="f grow">Até<input type="date" data-fd2 value="${esc(t.flt.d2 || '')}"></label></div>` : ''}
         <label class="f">Contém o texto<input data-fq value="${esc(t.flt?.q || '')}" placeholder="ex.: lista"></label>
         ${S.cfg.props.length ? `<p class="lab">Propriedades</p><div class="pflt">${S.cfg.props.map((pr) => pfField(pr, t.flt?.pf?.[pr.id] ?? '')).join('')}</div>
         <p class="muted">O que você adiciona nesta grade já entra com os valores do filtro (símbolo, data e propriedades).</p>` : '<p class="muted">O que você adiciona nesta grade já entra com o símbolo e o prazo do filtro.</p>'}
@@ -1793,28 +1965,64 @@ function tileSheet(tid) {
       <p class="muted">Quais humores existem, nomes e cores: Ajustes › Humor.</p>` : ''}
     ${t.type === 'timer' ? `<div class="row"><label class="f grow">Foco (min)<input data-foco inputmode="numeric" value="${esc(t.foco || 25)}"></label><label class="f grow">Pausa (min)<input data-pausa inputmode="numeric" value="${esc(t.pausa || 5)}"></label></div>
       ${(S.cfg.counters || []).length ? `<label class="f">Ao terminar um foco, somar 1 em<select data-tcnt><option value="">nenhum contador</option>${S.cfg.counters.map((c) => `<option value="${c.id}"${t.tcnt === c.id ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>` : ''}` : ''}
-    ${t.type === 'mes' && p.kind === 'r' ? `<p class="lab">No período</p>${seg('pcal', t.pcal || 'mes', [['mes', 'Mês a mês (só os dias do período)'], ['todos', 'Todos os dias do período']])}` : ''}
+    ${t.type === 'mes' || t.type === 'semana' ? calPick(t) : ''}
+    ${t.type === 'mes' ? `<p class="lab">Mostrar</p>${seg('cview', t.cview || 'mes', [['mes', 'Mês (ou período)'], ['dia', 'Só o dia, como agenda']])}${t.cview === 'dia' ? '<p class="muted">Mostra os eventos do Google Agenda em ordem e as tarefas dos símbolos marcados com “aparecer nos calendários” (Ajustes › Símbolos).</p>' : ''}` : ''}
+    ${t.type === 'mes' && t.cview !== 'dia' && PLISTS().length ? `<p class="lab">O que o calendário mostra</p>${seg('plist', t.plist || '', [['', p.kind === 'r' ? 'Este período' : 'O mês'], ...PLISTS().map((L) => [L.id, 'Período: ' + (L.name || 'Períodos')])])}<p class="muted">Com uma lista de períodos, o calendário mostra só os dias do período dessa lista em que a página está (ex.: o semestre do dia).</p>` : ''}
+    ${t.type === 'mes' && (p.kind === 'r' || t.plist) ? `<p class="lab">No período</p>${seg('pcal', t.pcal || 'mes', [['mes', 'Mês a mês (só os dias do período)'], ['todos', 'Todos os dias do período']])}` : ''}
     ${t.type === 'mes' || t.type === 'semana' ? `<p class="lab">Ao tocar num dia</p>${seg('calclick', t.calClick === 'dia' ? 'dia' : 'mostrar', [['mostrar', 'Abrir o resumo do dia'], ['dia', 'Ir direto para o dia']])}<p class="muted">O resumo mostra os eventos da agenda e as tarefas daquele dia, com o botão “Ir para o dia”.</p>` : ''}
     ${t.type === 'mes' ? `<p class="lab">Em cada dia</p>${seg('calshow', t.calShow || 'simbolos', [['simbolos', 'Símbolos'], ['texto', 'Texto das tarefas'], ['nada', 'Só o número']])}
       <p class="lab">Colorir os dias por</p><select data-calheat aria-label="Colorir dias"><option value="">nada</option><option value="humor"${t.calHeat === 'humor' ? ' selected' : ''}>humor</option>${S.cfg.habits.map((h) => `<option value="${h.id}"${t.calHeat === h.id ? ' selected' : ''}>hábito: ${esc(h.name)}</option>`).join('')}</select>` : ''}
     ${t.type === 'habitos' ? `<div class="row">${seg('hstreak', t.hstreak === false ? 0 : 1, [[1, 'Mostrar sequência'], [0, 'Sem sequência']])}</div>` : ''}
-    ${fitBox(eff(t, p), p)}
-    ${t.type === 'texto' || t.type === 'nota' ? `<p class="lab">Aparência do texto</p><div class="row">${seg('xs', t.xs || 'm', [['p', 'P'], ['m', 'M'], ['g', 'G'], ['gg', 'GG']])}${seg('xa', t.xa || 'esq', [['esq', 'Esquerda'], ['centro', 'Centro'], ['dir', 'Direita']])}</div>
-      <div class="row">${seg('xf', t.xf || 'sans', [['sans', 'Normal'], ['serif', '<span class="serif">Serifada</span>']])}${t.type === 'texto' ? seg('xl', t.xl || '', [['', 'Liso'], ['pautado', 'Pautado'], ['pontilhado', 'Pontilhado'], ['quadriculado', 'Quadriculado']]) : ''}</div>` : ''}
-    ${['lista', 'texto', 'nota'].includes(t.type) ? `<p class="lab">Texto</p><div class="row"><div class="seg"><button data-fmt="xb" aria-pressed="${!!t.xb}"><b>N</b></button><button data-fmt="xi" aria-pressed="${!!t.xi}"><i>I</i></button></div></div>${swatches('xc', t.xc)}` : ''}
     ${t.type === 'habitos' ? `<p class="lab">Período</p>${seg('per', t.period || 'mes', [['dia', 'Só o dia'], ['semana', 'Semanal'], ['mes', 'Mensal']])}
       ${(t.period || 'mes') === 'mes' ? `<p class="lab">Dias do mês</p>${seg('hweeks', t.hweeks ? 1 : 0, [[0, 'Seguidos, em linha'], [1, 'Por semana (7 por linha)']])}` : ''}
       <p class="lab">Hábitos nesta grade</p><div class="chips">${S.cfg.habits.map((h) => `<button data-habt="${h.id}" aria-pressed="${(t.habits || []).includes(h.id)}">${svg(h.shape, h.color, (t.habits || []).includes(h.id), 14)} ${esc(h.name)}</button>`).join('')}</div>
       <div class="row"><input class="grow" data-nh placeholder="Novo hábito" aria-label="Novo hábito"><button class="btn" data-newh>Criar</button></div>` : ''}
+    `)}
+    ${tsec('titulo', 'Título e texto', `
+    <label class="f">Título ou pergunta<input data-ttl value="${esc(t.title)}" placeholder="Ex.: Pelo que sou grata hoje?"></label>
+    <div class="row">${seg('show', t.showTitle ? 1 : 0, [[1, 'Mostrar título'], [0, 'Sem título']])}</div>
+    ${t.showTitle ? `<div class="row">${seg('tf', t.tf || 'sans', [['sans', 'Normal'], ['serif', '<span class="serif">Serifada</span>']])}</div><div class="row">${seg('tsz', t.tsz || 'm', [['p', 'P'], ['m', 'M'], ['g', 'G']])}<div class="seg"><button data-fmt="tb" aria-pressed="${!!t.tb}"><b>N</b></button><button data-fmt="ti" aria-pressed="${!!t.ti}"><i>I</i></button></div></div>${swatches('tc', t.tc)}` : '<p class="muted">Sem título a grade começa direto no conteúdo. O texto acima vira a dica do campo.</p>'}
+    ${t.type === 'texto' || t.type === 'nota' ? `<p class="lab">Aparência do texto</p><div class="row">${seg('xs', t.xs || 'm', [['p', 'P'], ['m', 'M'], ['g', 'G'], ['gg', 'GG']])}${seg('xa', t.xa || 'esq', [['esq', 'Esquerda'], ['centro', 'Centro'], ['dir', 'Direita']])}</div>
+      <div class="row">${seg('xf', t.xf || 'sans', [['sans', 'Normal'], ['serif', '<span class="serif">Serifada</span>']])}${t.type === 'texto' ? seg('xl', t.xl || '', [['', 'Liso'], ['pautado', 'Pautado'], ['pontilhado', 'Pontilhado'], ['quadriculado', 'Quadriculado']]) : ''}</div>` : ''}
+    ${['lista', 'texto', 'nota'].includes(t.type) ? `<p class="lab">Texto</p><div class="row"><div class="seg"><button data-fmt="xb" aria-pressed="${!!t.xb}"><b>N</b></button><button data-fmt="xi" aria-pressed="${!!t.xi}"><i>I</i></button></div></div>${swatches('xc', t.xc)}` : ''}
+    `)}
+    ${tsec('tamanho', 'Tamanho e encaixe', `
+    ${fitBox(eff(t, p), p)}
+    `)}
+    ${tsec('ligar', t.link ? 'Ligada a outra página' : 'Ligar a outra página', `
+    <p class="lab">Ligar a uma grade de outra página</p>
+    <select data-tlink aria-label="Grade ligada"><option value="">Não ligada (conteúdo próprio)</option>${linkOptions(p, t)}</select>
+    <p class="muted">${t.link ? 'Esta grade mostra e edita o conteúdo da original: o que mudar aqui muda lá. Tamanho e título continuam desta página.' : 'Ligada, ela mostra a mesma lista, texto ou contador de outra página, e tudo que você muda vale para as duas.'}</p>
+    `)}
+    ${t.type === 'lista' && NT.ready() ? tsec('notion', 'Notion', `
     ${t.type === 'lista' && NT.ready() ? `<p class="lab">Notion</p><div class="chips"><button data-tsend>Enviar agora o que esta grade mostra</button></div>${seg('sendbtn', t.sendBtn ? 1 : 0, [[0, 'Sem botão na grade'], [1, 'Botão de enviar na grade']])}<p class="muted">Envia só o que passa pelo filtro desta grade, mesmo com o envio automático desligado.</p>` : ''}
+    `) : ''}
     <p class="lab">Grade</p><div class="chips"><button data-dup>Duplicar</button><button class="danger" data-tdel>Apagar</button></div>`;
+  setTimeout(() => SHEET?.bg.addEventListener('toggle', (e) => { const k = e.target.dataset?.ts; if (k) e.target.open ? TS_OPEN.add(k) : TS_OPEN.delete(k); }, true), 0);
   openSheet(draw, {
     click(e, redraw) {
       const b = e.target.closest('button');
       if (!b) return;
       const d = b.dataset;
-      if (d.type) {
+      if (d.envin) {
+        if (t.inner && JSON.stringify(t.inner).length > 120 && !confirm('Trocar o que está dentro da carta? O conteúdo atual será apagado.')) return;
+        t.inner = initType({ id: uid(), isInner: true, w: 6, h: 0, title: '', showTitle: false, type: d.envin });
+      }
+      else if ('envlockrm' in d) { if (!LETTER_OPEN.has(t.id)) return toast('Abra a carta primeiro para tirar a senha.'); delete t.lock; toast('Senha tirada'); }
+      else if ('envlockset' in d) {
+        const pw = SHEET.bg.querySelector('[data-envpw]')?.value || '';
+        if (pw.length < 3) return toast('A senha precisa ter pelo menos 3 caracteres.');
+        if (t.lock && !LETTER_OPEN.has(t.id)) return toast('Abra a carta primeiro para trocar a senha.');
+        const salt = uid();
+        hashPw(salt, pw).then((h) => { t.lock = { salt, h }; commit(p); toast('Senha guardada'); if (SHEET) redraw(); });
+        return;
+      }
+      else if (d.sealk) t.sealk = d.sealk;
+      else if ('sealpick' in d) return pickSymbol(t.sealc || '#b43a2e', (v) => { t.seals = v; commit(p); tileSheet(tid); });
+      else if ('envinner' in d) { if (!LETTER_OPEN.has(t.id) && t.lock) return toast('Abra a carta primeiro.'); return tileSheet(t.inner.id); }
+      else if (d.type) {
         t.type = d.type;
+        if (t.type === 'carta' && !t.inner) t.inner = initType({ id: uid(), isInner: true, w: 6, h: 0, title: '', showTitle: false, type: 'texto' });
         if (t.type === 'lista') t.items ||= [];
         if (t.type === 'texto' && t.text == null) t.text = '';
         if (t.type === 'habitos') { t.habits ||= S.cfg.habits.map((h) => h.id); t.period ||= 'mes'; }
@@ -1862,6 +2070,10 @@ function tileSheet(tid) {
       else if (d.calshow) t.calShow = d.calshow;
       else if (d.calclick) t.calClick = d.calclick;
       else if (d.pcal) t.pcal = d.pcal;
+      else if (d.cview) t.cview = d.cview;
+      else if (d.ccat) { if (d.ccat === '*') delete t.calCats; else { t.calCats ||= S.cfg.cats.filter((c) => (t.type === 'semana' ? true : c.cal === true)).map((c) => c.id); const i = t.calCats.indexOf(d.ccat); i >= 0 ? t.calCats.splice(i, 1) : t.calCats.push(d.ccat); } }
+      else if (d.cgcal) { if (d.cgcal === '*') delete t.gcals; else { t.gcals ||= [...(S.cfg.gcal?.cals || [])]; const i = t.gcals.indexOf(d.cgcal); i >= 0 ? t.gcals.splice(i, 1) : t.gcals.push(d.cgcal); } }
+      else if (d.plist != null) t.plist = d.plist || undefined;
       else if (d.hstreak) t.hstreak = d.hstreak === '1';
       else if (d.xs) t.xs = d.xs;
       else if (d.xa) t.xa = d.xa;
@@ -1904,6 +2116,7 @@ function tileSheet(tid) {
     },
     input(e) {
       if (e.target.matches('[data-ttl]')) { t.title = e.target.value; commitSoon(p); renderSoon(); }
+      else if (e.target.matches('[data-sealtxt]')) { t.sealt = e.target.value; commitSoon(p); renderSoon(); }
       else if (e.target.matches('[data-cdate]')) { t.date = e.target.value; commit(p); render(); }
       else if (e.target.matches('[data-note]')) { t.note = e.target.value; commitSoon(p); renderSoon(); }
       else if (e.target.matches('[data-icap]')) { t.cap = e.target.value; commitSoon(p); renderSoon(); }
@@ -1911,6 +2124,7 @@ function tileSheet(tid) {
       else if (e.target.matches('[data-foco]')) { t.foco = e.target.value.replace(/\D/g, '').slice(0, 3); commitSoon(p); renderSoon(); }
       else if (e.target.matches('[data-pausa]')) { t.pausa = e.target.value.replace(/\D/g, '').slice(0, 3); commitSoon(p); renderSoon(); }
       else if (e.target.matches('[data-fq]')) { (t.flt ||= {}).q = e.target.value; commitSoon(p); renderSoon(); }
+      else if (e.target.matches('[data-fd1]') || e.target.matches('[data-fd2]')) { if (isDate(e.target.value) || !e.target.value) { (t.flt ||= {})[e.target.matches('[data-fd1]') ? 'd1' : 'd2'] = e.target.value; commitSoon(p); renderSoon(); } }
       else if (e.target.matches('[data-pf]')) { ((t.flt ||= {}).pf ||= {})[e.target.dataset.pf] = e.target.value; commitSoon(p); renderSoon(); }
     },
     async change(e, redraw) {
@@ -2414,7 +2628,12 @@ view.addEventListener('click', async (e) => {
   const itEl = b.closest('[data-item]'), it = itEl && t?.items ? t.items.find((x) => x.id === itEl.dataset.item) : null;
 
   if (d.go) { go(d.go); return; }
-  if (d.calday) { daySheet(d.calday); return; }
+  if (d.calday) { const tid = b.closest('[data-tile]')?.dataset.tile; daySheet(d.calday, tid ? findTile(cur, tid) : null); return; }
+  if (d.envopen) { const t = findTile(cur, d.envopen); if (t) openLetter(t); return; }
+  if (d.envclose) { LETTER_OPEN.delete(d.envclose); render(); return; }
+  if (d.calev) { const [k, i] = d.calev.split('|'); const tid = b.closest('[data-tile]')?.dataset.tile, cals = gcalsOf(tid ? findTile(cur, tid) : null); const ev = (GC.cached(k) || []).filter((e) => cals.includes(e.cal))[+i]; if (ev) eventSheet(k, ev, () => { closeSheet(); render(); }); return; }
+  if (d.calnew) { eventSheet(d.calnew, null, () => { closeSheet(); render(); }); return; }
+  if (d.dstog2) { const [pid, tid, iid] = d.dstog2.split('|'); const p2 = S.pages[pid], t2 = p2 && findTile(p2, tid), it = t2?.items.find((x) => x.id === iid); if (it && !catOf(it.cat).fix) { it.done = !it.done; it.doneAt = it.done ? today() : ''; commit(p2); NT.queueItem(p2.id, t2.id, it.id); render(); } return; }
   if ('edit' in d) { editing = !editing; render(); return; }
   if ('nohint' in d) { sessionStorage.setItem('ponto:nohint', 1); render(); return; }
   if (d.nav) {
@@ -2765,7 +2984,7 @@ function rotinasHTML() {
 function modelosHTML() {
   const ms = S.cfg.modelos || [];
   if (!ms.length) return '<p class="muted">Nenhum ainda.</p>';
-  return ms.map((m, i) => `<div class="md" data-md="${m.id}"><div class="mdt"><b>${esc(m.name || 'Modelo')}</b><span class="tag">${KN[m.kind] || ''}</span><span class="muted">${esc(tplSummary(m))}</span></div>
+  return ms.map((m, i) => `<div class="md" data-md="${m.id}"><div class="mdt"><input class="mdname" data-mdname value="${esc(m.name || '')}" placeholder="Nome do modelo" aria-label="Nome do modelo"><span class="tag">${KN[m.kind] || ''}</span><span class="muted">${esc(tplSummary(m))}</span></div>
     <div class="chips"><a class="btn" href="#modelo/${m.id}">Editar grades</a><button data-mdrules>Quando usar</button>${i ? '<button data-mdup aria-label="Subir">↑</button>' : ''}<button class="danger" data-mddel>Apagar</button></div></div>`).join('');
 }
 function mdSheet(m) {
@@ -2833,6 +3052,11 @@ function tplPickSheet(p) {
       if (M2 && M.srcPage) for (const t of fresh) if (t.link && t.link.pg === M.srcPage) { const nt = map.find(([o]) => o === (new Map(M.ids || []).get(t.link.tile) || t.link.tile)); if (nt) t.link = { pg: p.id, tile: nt[1] }; }
       if (M2) adaptTiles(fresh, M2, p);
       if (p.virtual && how === 'troca') delete p.virtual;
+      // a arrumação personalizada (celular deitado / computador) vem junto
+      const srcLay = M ? M.lay : S.cfg.tplLay?.[id.slice(5)];
+      const ml = srcLay && remapLay(srcLay, new Map(map));
+      if (how === 'troca') { if (ml && Object.keys(ml).length) p.lay = ml; else delete p.lay; }
+      else if (ml) for (const [mode, v] of Object.entries(ml)) { if (p.lay?.[mode]) p.lay[mode].order = [...(p.lay[mode].order || []), ...(v.order || [])]; }
       p.tiles = how === 'troca' ? fresh : [...p.tiles, ...fresh];
       commit(p); closeSheet(); toast('Modelo aplicado'); render();
     },
@@ -2858,6 +3082,7 @@ function tplNewSheet(p) {
         const before = p.tiles.map((x) => x.id);
         m.tiles = freshTiles(p.tiles, !!content);
         m.src = ctxDay(p); m.srcPage = p.id; m.ids = before.map((id, i) => [id, m.tiles[i].id]);
+        if (p.lay) m.lay = remapLay(p.lay, new Map(m.ids));
         (S.cfg.modelos ||= []).push(m); saveCfg(); closeSheet(); toast('Modelo salvo'); render();
       }
     },
@@ -3051,6 +3276,7 @@ view.addEventListener('input', (e) => {
     if (er && 'ergoal' in d) { const [, id] = er.dataset.er.split('|'); (S.cfg.counters || []).find((x) => x.id === id).goal = el.value.replace(/\D/g, ''); cfgSoon(); return; }
     if (er && 'ershort' in d) { const [, id] = er.dataset.er.split('|'); const v = el.value.replace(/[^\p{L}\p{N}_-]/gu, '').toLowerCase(); if (v !== el.value) el.value = v; S.cfg.cats.find((x) => x.id === id).short = v; cfgSoon(); return; }
     if (er && 'ername' in d) { const [kind, id] = er.dataset.er.split('|'); listOf(kind).find((x) => x.id === id).name = el.value; cfgSoon(); return; }
+    if ('mdname' in d) { const M = (S.cfg.modelos || []).find((x) => x.id === el.closest('[data-md]').dataset.md); if (M) { M.name = el.value; cfgSoon(); } return; }
     const plEl = el.closest('[data-pl]');
     if (plEl) {
       const PL = plist(plEl.dataset.pl), piEl = el.closest('[data-pi]'), PI = piEl && PL.items.find((x) => x.id === piEl.dataset.pi);
