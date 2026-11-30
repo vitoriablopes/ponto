@@ -275,7 +275,7 @@ input:not([type=checkbox]):not([type=color]), select {
 .nb span { font-size: 13px; color: var(--muted); }
 .nb.new { border-style: dashed; background: none; }
 .nb.new b { font-size: 26px; font-weight: 300; color: var(--muted); }
-.quick { display: flex; gap: 18px; margin: 22px 0 0; font-size: 14px; }
+.quick { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 18px 0 22px; font-size: 14px; }
 .quick a { color: var(--muted); }
 .back { display: inline-block; padding: 0 0 6px; text-decoration: none; }
 .sheets { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 0 14px; margin-bottom: 14px; }
@@ -929,3 +929,17 @@ details.erm[open] > summary::before { transform: rotate(90deg); }
 .whenb small { color: var(--muted); font-size: 13px; }
 .rot .rin { display: grid; place-items: center; width: 30px; color: var(--muted); }
 .rot .ri .riwd { flex: none; width: auto; min-width: 62px; padding: 6px 8px; }
+/* dias do mês vizinho no calendário de período */
+.cd.adj b { color: var(--muted); font-weight: 400; }
+.cd.adj b:not([style*="color"]) { opacity: .7; }
+.cd.adj .dots, .cd.adj .ctx { opacity: .55; }
+/* grades que recolhem */
+.tt.tglt { margin-bottom: 6px; }
+.tgl { display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; font: inherit; color: inherit; padding: 0; min-height: 28px; }
+.tgl span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tgl .chev { display: grid; place-items: center; color: var(--muted); transition: transform .18s; transform: rotate(90deg); }
+.tgl .chev svg { width: 18px; height: 18px; }
+.tile.isc .tgl .chev { transform: rotate(0deg); }
+.tile.coll { padding-top: 8px; padding-bottom: 8px; min-height: 0; }
+.tile.coll .tt { margin: 0; }
+.grid.fit .tile.coll { container-type: inline-size; }

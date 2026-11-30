@@ -848,7 +848,10 @@ const renderSoon = () => { clearTimeout(rS); rS = setTimeout(render, 120); };
 function refreshTile(id) {
   const el = view.querySelector(`[data-tile="${id}"]`), t = cur && findTile(cur, id);
   if (!el || !t) return render();
-  el.outerHTML = tileHTML(t, cur);
+  // na paisagem e na página que encolhe inteira, a arrumação depende das outras grades: redesenha tudo
+  const grid = el.closest('.grid');
+  if (t.isInner || grid?.classList.contains('land') || grid?.classList.contains('fit')) return render();
+  el.outerHTML = tileHTML(eff(t, cur), cur); // com a arrumação própria do modo (tamanho, altura, encaixe)
   sizeAreas(); tickClocks();
 }
 /** "Conteúdo encolhe para caber": diminui o conteúdo (em largura e/ou altura) até caber na grade. */
@@ -979,14 +982,46 @@ function packDesk(grid, tiles) {
     grid.append(col);
   }
 }
+const LAND_H = new Map();
+/**
+ * Página que cabe na tela ("Caber na tela"): a grade recolhida fica no mesmo lugar e a grade logo
+ * abaixo dela nas mesmas colunas (ou, se não houver, a de cima) cresce para ocupar o espaço livre.
+ */
+function fitCollapse(grid) {
+  const colls = [...grid.children].filter((x) => x.classList.contains('coll'));
+  if (!colls.length) return;
+  const tiles = [...grid.children].filter((x) => x.classList.contains('tile'));
+  const g = grid.getBoundingClientRect(), cs = getComputedStyle(grid);
+  const lines = (list, gp) => { const L = [0]; list.forEach((v, i) => L.push(L[i] + v + gp)); return L; };
+  const rows = cs.gridTemplateRows.split(' ').map(parseFloat), cols = cs.gridTemplateColumns.split(' ').map(parseFloat);
+  const rg = parseFloat(cs.rowGap) || 0, cg = parseFloat(cs.columnGap) || 0, RL = lines(rows, rg), CL = lines(cols, cg);
+  const near = (L, v, off) => { let bi = 0; L.forEach((x, i) => { if (Math.abs(x - off - v) < Math.abs(L[bi] - off - v)) bi = i; }); return bi; };
+  const pos = new Map(tiles.map((t) => { const r = t.getBoundingClientRect(); return [t, { c0: near(CL, r.left - g.left, 0), c1: near(CL, r.right - g.left, cg), r0: near(RL, r.top - g.top, 0), r1: near(RL, r.bottom - g.top, rg) }]; }));
+  for (const [t, q] of pos) { t.style.gridColumn = `${q.c0 + 1} / ${q.c1 + 1}`; t.style.gridRow = `${q.r0 + 1} / ${q.r1 + 1}`; }
+  for (const c of colls) {
+    const q = pos.get(c);
+    c.style.alignSelf = 'start'; c.style.zIndex = 1;
+    const th = c.getBoundingClientRect().height + rg;
+    const same = (t) => t !== c && !t.classList.contains('coll') && pos.get(t).c0 === q.c0 && pos.get(t).c1 === q.c1;
+    const below = tiles.find((t) => same(t) && pos.get(t).r0 === q.r1);
+    const above = !below && tiles.find((t) => same(t) && pos.get(t).r1 === q.r0);
+    if (below) { below.style.gridRow = `${q.r0 + 1} / ${pos.get(below).r1 + 1}`; below.style.marginTop = th + 'px'; pos.get(below).r0 = q.r0; }
+    else if (above) { above.style.gridRow = `${pos.get(above).r0 + 1} / ${q.r1 + 1}`; above.style.marginBottom = th + 'px'; c.style.alignSelf = 'end'; pos.get(above).r1 = q.r1; }
+  }
+}
 function packLand(grid, tiles) {
   if (scrollY && !editing) scrollTo(0, 0);
   const barTop = $('#bar')?.getBoundingClientRect().top || innerHeight;
   const H = Math.max(140, barTop - grid.getBoundingClientRect().top - 8);
   const measure = (n) => { grid.style.setProperty('--lc', n); grid.classList.add('landm'); const hs = tiles.map((t) => t.getBoundingClientRect().height); grid.classList.remove('landm'); return hs; };
-  let n = innerWidth >= 1000 ? 3 : 2, hs = measure(n);
+  // grades recolhidas contam com a altura de abertas: assim nenhuma muda de coluna ao recolher
+  const isC = (t) => t.classList.contains('coll');
+  const real = measure(innerWidth >= 1000 ? 3 : 2);
+  const dist = (hs) => hs.map((h, i) => { const t = tiles[i], k = (cur?.id || '') + '|' + t.dataset.tile; if (!isC(t)) { LAND_H.set(k, h); return h; } return LAND_H.get(k) || (+t.dataset.xh ? +t.dataset.xh * 48 : 160); });
+  let n = innerWidth >= 1000 ? 3 : 2, hs = dist(real);
   const gap = parseFloat(getComputedStyle(grid).columnGap) || 10;
-  while (n < 4 && innerWidth / (n + 1) >= 240 && hs.reduce((a, b) => a + b + gap, 0) / n > H * 1.1) hs = measure(++n);
+  while (n < 4 && innerWidth / (n + 1) >= 240 && hs.reduce((a, b) => a + b + gap, 0) / n > H * 1.1) hs = dist(measure(++n));
+  const hsReal = measure(n);
   // distribui: a maior grade vai para a coluna mais vazia
   const cols = [...Array(n)].map(() => ({ h: 0, ix: [] }));
   tiles.map((t, i) => i).sort((a, b) => hs[b] - hs[a]).forEach((i) => { const c = cols.reduce((m, x) => (x.h < m.h ? x : m)); c.ix.push(i); c.h += hs[i] + gap; });
@@ -996,7 +1031,10 @@ function packLand(grid, tiles) {
     if (!c.ix.length) continue;
     const col = document.createElement('div');
     col.className = 'lcol';
-    c.ix.sort((a, b) => a - b).forEach((i) => { tiles[i].style.setProperty('--nh', Math.ceil(hs[i]) + 'px'); col.append(tiles[i]); });
+    c.ix.sort((a, b) => a - b).forEach((i) => { tiles[i].style.setProperty('--nh', Math.ceil(hsReal[i]) + 'px'); col.append(tiles[i]); });
+    // recolhida: a grade de baixo (ou a de cima) na mesma coluna cresce para ocupar o espaço
+    const ts = c.ix.map((i) => tiles[i]);
+    ts.forEach((t, j) => { if (!isC(t)) return; const f = ts.slice(j + 1).find((x) => !isC(x)) || ts.slice(0, j).reverse().find((x) => !isC(x)); if (f) { f.style.flexGrow = '1'; col.style.height = 'var(--lh)'; } });
     grid.append(col);
   }
   // o que ainda não couber na sua grade diminui junto até caber (sem rolar)
@@ -1023,6 +1061,7 @@ addEventListener('resize', () => {
 function sizeAreas() {
   view.querySelectorAll('textarea.ta').forEach(autosize);
   layoutWide();
+  const fg = view.querySelector('.grid.fit'); if (fg && !editing) fitCollapse(fg);
   requestAnimationFrame(scaleFit);
   requestAnimationFrame(() => view.querySelectorAll('.tile.ov-ampliar:not(.zoomed)').forEach((el) => {
     const tb = el.querySelector('.tb');
@@ -1215,7 +1254,10 @@ function tileHTML(lt, lp) {
   // a grade ligada usa o conteúdo da original, mas tamanho e título próprios
   const t = S2 ? { ...t0, id: lt.id, w: lt.w, h: lt.h, ov: lt.ov, title: lt.title || t0.title, showTitle: lt.showTitle, tsz: lt.tsz, tf: lt.tf, tb: lt.tb, ti: lt.ti, tc: lt.tc, items: t0.items, link: lt.link, flt: lt.flt, crules: lt.crules, rday: lt.rday, rtid: lt.rtid, sort: lt.sort, showProps: lt.showProps ?? t0.showProps, doneLast: lt.doneLast, cper: lt.cper || t0.cper, cavg: lt.cavg, chist: lt.chist } : lt;
   const w = Math.min(lt._cols || 6, Math.max(1, Math.round(+t.w || lt._cols || 6))), h = +t.h || 0;
-  const title = t.showTitle && t.title ? `<h2 class="tt ts-${t.tsz || 'm'}${t.tf === 'serif' ? ' serif' : ''}" style="${styleOf(t.tb, t.ti, t.tc)}">${esc(t.title)}</h2>` : '';
+  const tog = !!lt.tog && !lt._innert && !lt.isInner, coll = tog && !!lt.coll && !editing;
+  const tname = t.title || cap(TYPE_NAME[t.type] || 'grade');
+  const title = tog ? `<h2 class="tt tglt ts-${t.tsz || 'm'}${t.tf === 'serif' ? ' serif' : ''}" style="${styleOf(t.tb, t.ti, t.tc)}"><button class="tgl" data-tgl aria-expanded="${!lt.coll}" aria-label="${lt.coll ? 'Abrir' : 'Recolher'}: ${esc(tname)}"><span>${esc(tname)}</span><i class="chev" aria-hidden="true">${ICON.r}</i></button></h2>`
+    : t.showTitle && t.title ? `<h2 class="tt ts-${t.tsz || 'm'}${t.tf === 'serif' ? ' serif' : ''}" style="${styleOf(t.tb, t.ti, t.tc)}">${esc(t.title)}</h2>` : '';
   let body = '';
   if (t.type === 'lista') body = listHTML(t, p, lp);
   else if (t.type === 'texto') body = `<textarea class="ta${textCls(t)}" data-ta rows="2" style="${styleOf(t.xb, t.xi, t.xc)}" placeholder="${esc(!title && t.title ? t.title : 'Escreva…')}" aria-label="${esc(t.title || 'Texto')}">${esc(t.text)}</textarea>`;
@@ -1232,11 +1274,12 @@ function tileHTML(lt, lp) {
   else if (t.type === 'resumo') body = resumoHTML(t, lp);
   else if (t.type === 'carta') body = cartaHTML(t, lp);
   if (lt.link && !S2) body = `<p class="muted">A grade ligada foi apagada. ${editing ? 'Toque em ⋯ para desligar.' : ''}</p>`;
+  if (coll) return `<section class="tile coll ty-${t.type}${lt.coll ? ' isc' : ''}" data-tile="${t.id}" data-xh="${h || 0}" style="--w:${w};--fw:${h || 2};">${title}</section>`;
   if (S2 && editing) body = `<button class="lk linkb" data-golink>ligada a: ${esc(linkLabel(S2.p, S2.t))} ›</button>` + body;
   const ov = h ? (t.ov || 'rola') : 'cresce';
   const zoomed = ZOOM === t.id;
   const fitW = lt.fitW || 'quebra', scale = fitW === 'encolhe' || (h && ov === 'encolhe');
-  return `<section class="tile${lt._innert || lt.isInner ? ' innert' : ''} ty-${t.type}${t.type === 'lista' && ADDING === lt.id ? ' adding' : ''}${h ? ' fixh ov-' + ov : ''}${editing ? ' ed' : ''}${zoomed ? ' zoomed' : ''}${scale ? ' scalefit' : ''}${fitW === 'rola' ? ' xscroll' : ''}${fitW === 'encolhe' ? ' wfit' : ''}${hasCompact(t) ? ' cp-' + (lt.compact || 'auto') : ''}${lt.fitAlign === 'centro' ? ' fcenter' : ''}${lt.fitAlignH === 'centro' ? ' hcenter' : ''}${fitW === 'quebra' ? ' wfill' : ''}" data-tile="${t.id}" style="--w:${w};${h ? `--h:${h};` : ''}--fw:${h || 2};">
+  return `<section class="tile${lt._innert || lt.isInner ? ' innert' : ''}${tog ? ' cantgl' + (lt.coll ? ' isc' : '') : ''} ty-${t.type}${t.type === 'lista' && ADDING === lt.id ? ' adding' : ''}${h ? ' fixh ov-' + ov : ''}${editing ? ' ed' : ''}${zoomed ? ' zoomed' : ''}${scale ? ' scalefit' : ''}${fitW === 'rola' ? ' xscroll' : ''}${fitW === 'encolhe' ? ' wfit' : ''}${hasCompact(t) ? ' cp-' + (lt.compact || 'auto') : ''}${lt.fitAlign === 'centro' ? ' fcenter' : ''}${lt.fitAlignH === 'centro' ? ' hcenter' : ''}${fitW === 'quebra' ? ' wfill' : ''}" data-tile="${t.id}" style="--w:${w};${h ? `--h:${h};` : ''}--fw:${h || 2};">
     ${editing ? `<button class="tmenu" data-tmenu aria-label="Ajustar grade">${ICON.dots}</button><button class="tgrip" data-tgrip aria-label="Arrastar para mover">${ICON.grip}</button><span class="rz rz-r" data-rz="r" aria-hidden="true"></span><span class="rz rz-b" data-rz="b" aria-hidden="true"></span><span class="rz rz-c" data-rz="c" aria-hidden="true"></span>` : ''}${zoomed ? `<button class="tmenu" data-unzoom aria-label="Fechar">${ICON.ok}</button>` : ''}${!editing && lt.sendBtn && t.type === 'lista' && NT.ready() ? `<button class="tsendb" data-tsendb aria-label="Enviar ao Notion o que esta grade mostra" title="Enviar ao Notion">${ICON.send || '↗'}</button>` : ''}${title}<div class="tb">${scale ? `<div class="tbi">${body}</div>` : body}</div>${h && ov === 'ampliar' && !zoomed ? `<button class="zoomb" data-zoom aria-label="Ampliar grade">${ICON.zoom}</button>` : ''}</section>`;
 }
 
@@ -1433,16 +1476,23 @@ function listHTML(t, p, shown = p) {
     <div class="add">${ls === 'simbolos' ? `<button class="sym" data-addcat aria-label="Símbolo: ${esc(c.name)}">${svg(c.shape, c.color, false, 18)}</button>` : `<span class="sym ls-${ls}" aria-hidden="true">${ls === 'numeros' ? `<span class="num">${vis.length + 1}.</span>` : marker(t, null, 0)}</span>`}<input class="addin" data-addin placeholder="${esc(ph)}" enterkeyhint="enter" autocomplete="off" autocapitalize="sentences" aria-label="Nova linha"></div><div class="slash" hidden></div><button class="plus" data-plus aria-label="Adicionar">+</button>`;
 }
 
+/** Cor do número do dia: fim de semana e dias de outro mês podem ter cor própria. */
+function dayNumStyle(t, k, adj) {
+  if (adj) return t.adjc ? `color:${t.adjc}` : '';
+  const wd = parse(k).getDay();
+  return wd === 6 && t.satc ? `color:${t.satc}` : wd === 0 && t.sunc ? `color:${t.sunc}` : '';
+}
+const dowsHTML = (t) => { const ws = S.cfg.weekStart || 0; return `<div class="dows">${[0, 1, 2, 3, 4, 5, 6].map((i) => { const d = (i + ws) % 7, c = d === 6 ? t.satc : d === 0 ? t.sunc : ''; return `<span${c ? ` style="color:${c}"` : ''}>${DL[d]}</span>`; }).join('')}</div>`; };
 /** Calendário numa página de período: só os dias do período (mês a mês ou todos de uma vez). */
 function periodCalHTML(t, p, range) {
   const [A, B] = range || pageRange(p), td = today(), ws = S.cfg.weekStart || 0, show = t.calShow || 'simbolos';
-  const cell = (k, label) => {
+  const cell = (k, label, extra = '') => {
     const its = dayItems(k).filter(({ it }) => inCalT(t, it, p));
     const dots = show === 'simbolos' ? its.slice(0, 4).map(({ it }) => { const c = catOf(it.cat); return svg(c.shape, crSym(crOf(t, it, p), c.color), filledOf(it), 8); }).join('') + (its.length > 4 ? '<i>+</i>' : '') : '';
     const txt = show === 'texto' ? its.slice(0, 3).map(({ it }) => `<span class="${filledOf(it) && !catOf(it.cat).fix ? 'dn' : ''}" style="${crText(crOf(t, it, p))}">${esc(it.text)}</span>`).join('') : '';
-    return `<button class="cd${its.length ? ' has' : ''}${k === td ? ' now' : ''}${show === 'texto' ? ' wt' : ''}" ${t.calClick !== 'dia' ? `data-calday="${k}"` : `data-go="dia/${k}"`}><b>${label}</b>${show === 'simbolos' ? `<span class="dots">${dots}</span>` : show === 'texto' ? `<span class="ctx">${txt}</span>` : ''}</button>`;
+    return `<button class="cd${extra}${its.length ? ' has' : ''}${k === td ? ' now' : ''}${show === 'texto' ? ' wt' : ''}" ${t.calClick !== 'dia' ? `data-calday="${k}"` : `data-go="dia/${k}"`}><b style="${dayNumStyle(t, k, !!extra)}">${label}</b>${show === 'simbolos' ? `<span class="dots">${dots}</span>` : show === 'texto' ? `<span class="ctx">${txt}</span>` : ''}</button>`;
   };
-  const dows = `<div class="dows">${[0, 1, 2, 3, 4, 5, 6].map((i) => `<span>${DL[(i + ws) % 7]}</span>`).join('')}</div>`;
+  const dows = dowsHTML(t);
   if (t.pcal === 'todos') {
     let cells = '';
     const a = parse(A), start = addDays(a, -((a.getDay() - ws + 7) % 7));
@@ -1458,8 +1508,12 @@ function periodCalHTML(t, p, range) {
   const mi = Math.max(0, Math.min(months, i0 + (OFF[t.id] || 0)));
   const first = new Date(a.getFullYear(), a.getMonth() + mi, 1, 12), n = lastOf(first), blanks = (first.getDay() - ws + 7) % 7;
   let cells = '';
-  for (let i = 0; i < blanks; i++) cells += '<span></span>';
+  // dias do mês vizinho que completam as semanas aparecem (mais claros) se estiverem no período
+  const adj = (dt) => { const k = ymd(dt); return t.adj === false || k < A || k > B ? '<span></span>' : cell(k, dt.getDate(), ' adj'); };
+  for (let i = blanks; i > 0; i--) cells += adj(addDays(first, -i));
   for (let d = 1; d <= n; d++) { const k = ymd(new Date(first.getFullYear(), first.getMonth(), d, 12)); cells += k < A || k > B ? '<span class="cd out"></span>' : cell(k, d); }
+  const tail = (7 - ((blanks + n) % 7)) % 7, last = new Date(first.getFullYear(), first.getMonth(), n, 12);
+  for (let i = 1; i <= tail; i++) cells += adj(addDays(last, i));
   return `<div class="ch"><button class="ib sm" data-off="-1" aria-label="Mês anterior"${mi <= 0 ? ' disabled' : ''}>${ICON.l}</button><span class="chl">${cap(MESES[first.getMonth()])}${first.getFullYear() !== new Date().getFullYear() ? ' ' + first.getFullYear() : ''}</span><button class="ib sm" data-off="1" aria-label="Próximo mês"${mi >= months ? ' disabled' : ''}>${ICON.r}</button></div>${dows}<div class="days">${cells}</div>`;
 }
 /** Calendário "só o dia", como na agenda: eventos em ordem e as tarefas marcadas para o calendário. */
@@ -1497,9 +1551,8 @@ function monthHTML(t, p) {
   const n = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
   const ws = S.cfg.weekStart || 0, blanks = (first.getDay() - ws + 7) % 7, td = today();
   let cells = '';
-  for (let i = 0; i < blanks; i++) cells += '<span></span>';
-  for (let d = 1; d <= n; d++) {
-    const k = ymd(new Date(first.getFullYear(), first.getMonth(), d, 12));
+  const adjOn = t.adj !== false;
+  const mcell = (k, d, adj) => {
     const its = dayItems(k).filter(({ it }) => inCalT(t, it, p));
     const show = t.calShow || 'simbolos';
     const dots = show === 'simbolos' ? its.slice(0, 4).map(({ it }) => { const c = catOf(it.cat); return svg(c.shape, crSym(crOf(t, it, p), c.color), filledOf(it), 8); }).join('') + (its.length > 4 ? '<i>+</i>' : '') : '';
@@ -1507,11 +1560,15 @@ function monthHTML(t, p) {
     let heat = '';
     if (t.calHeat === 'humor') { const v = S.marks.mood?.[k]; if (v) heat = moodsOf()[v - 1] ? `background:${moodsOf()[v - 1][1]}55` : ''; }
     else if (t.calHeat) { const h = habOf(t.calHeat); if (h && S.marks.m[h.id]?.[k]) heat = `background:${h.color}40`; }
-    cells += `<button class="cd${its.length ? ' has' : ''}${k === td ? ' now' : ''}${p.kind === 'd' && k === p.key ? ' sel' : ''}${show === 'texto' ? ' wt' : ''}" style="${heat}" ${t.calClick !== 'dia' ? `data-calday="${k}"` : `data-go="dia/${k}"`} aria-label="${d} de ${MESES[first.getMonth()]}"><b>${d}</b>${show === 'simbolos' ? `<span class="dots">${dots}</span>` : ''}${txt ? `<span class="ctx">${txt}</span>` : ''}</button>`;
-  }
+    return `<button class="cd${its.length ? ' has' : ''}${k === td ? ' now' : ''}${p.kind === 'd' && k === p.key ? ' sel' : ''}${show === 'texto' ? ' wt' : ''}${adj ? ' adj' : ''}" style="${heat}" ${t.calClick !== 'dia' ? `data-calday="${k}"` : `data-go="dia/${k}"`} aria-label="${parse(k).getDate()} de ${MESES[parse(k).getMonth()]}"><b style="${dayNumStyle(t, k, adj)}">${d}</b>${show === 'simbolos' ? `<span class="dots">${dots}</span>` : ''}${txt ? `<span class="ctx">${txt}</span>` : ''}</button>`;
+  };
+  for (let i = blanks; i > 0; i--) { const dd = addDays(first, -i); cells += adjOn ? mcell(ymd(dd), dd.getDate(), true) : '<span></span>'; }
+  for (let d = 1; d <= n; d++) cells += mcell(ymd(new Date(first.getFullYear(), first.getMonth(), d, 12)), d);
+  const tail = (7 - ((blanks + n) % 7)) % 7, nx = new Date(first.getFullYear(), first.getMonth() + 1, 1, 12);
+  for (let i = 0; i < tail; i++) { const dd = addDays(nx, i); cells += adjOn ? mcell(ymd(dd), dd.getDate(), true) : '<span></span>'; }
   const yr = first.getFullYear() !== new Date().getFullYear() ? ' ' + first.getFullYear() : '';
   return `<div class="ch"><button class="ib sm" data-off="-1" aria-label="Mês anterior">${ICON.l}</button><button class="chl" data-go="mes/${ymd(first).slice(0, 7)}">${cap(MESES[first.getMonth()])}${yr}</button><button class="ib sm" data-off="1" aria-label="Próximo mês">${ICON.r}</button></div>
-    <div class="dows">${[0, 1, 2, 3, 4, 5, 6].map((i) => `<span>${DL[(i + ws) % 7]}</span>`).join('')}</div><div class="days">${cells}</div>`;
+    ${dowsHTML(t)}<div class="days">${cells}</div>`;
 }
 
 function weekHTML(t, p) {
@@ -1520,7 +1577,7 @@ function weekHTML(t, p) {
   for (let i = 0; i < 7; i++) {
     const d = addDays(a, i), k = ymd(d);
     const its = dayItems(k).filter(({ it }) => inCalT(t, it, p)).map(({ t: lt, it }) => { const c = catOf(it.cat), cr = crOf(t, it, p); return `<li class="${it.done ? 'done' : ''}${it.done && c.strike ? ' strike' : ''}"><button class="sym xs" data-wtog="${k}|${lt.id}|${it.id}" aria-label="Concluir ${esc(it.text)}">${svg(c.shape, crSym(cr, c.color), filledOf(it), 14)}</button><span style="${crText(cr)}">${esc(it.text)}</span></li>`; }).join('');
-    rows += `<div class="wd${k === td ? ' now' : ''}"><button class="wl" ${t.calClick !== 'dia' ? `data-calday="${k}"` : `data-go="dia/${k}"`}><span>${DIAS3[d.getDay()]}</span><b>${d.getDate()}</b></button>
+    rows += `<div class="wd${k === td ? ' now' : ''}"><button class="wl" style="${dayNumStyle(t, k)}" ${t.calClick !== 'dia' ? `data-calday="${k}"` : `data-go="dia/${k}"`}><span>${DIAS3[d.getDay()]}</span><b>${d.getDate()}</b></button>
       <div class="wc"><ul>${its}</ul>${WADD === k ? `<input class="addin" data-waddin="${k}" placeholder="Adicionar em ${DIAS[d.getDay()]}…" enterkeyhint="enter" autocomplete="off">` : ''}</div>
       <button class="ib sm wadd" data-wadd="${k}" aria-label="Adicionar em ${DIAS[d.getDay()]}">+</button></div>`;
   }
@@ -1840,20 +1897,25 @@ function sortedBooks() {
   return [...S.cfg.books.filter((b) => b.fav).sort(cmp), ...S.cfg.books.filter((b) => !b.fav).sort(cmp)];
 }
 const STAR = (on) => `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 4.2l2.3 4.9 5.3.6-3.9 3.6 1.1 5.3L12 15.9l-4.8 2.7 1.1-5.3-3.9-3.6 5.3-.6Z" fill="${on ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>`;
+/** "Este semestre", "Esta quinzena"… (o artigo se escolhe em Ajustes › Períodos). */
+const periodLabel = (L) => { const n = String(L.name || 'período').trim(), low = n === n.toUpperCase() ? n : n.charAt(0).toLowerCase() + n.slice(1); return `${L.art === 'esta' ? 'Esta' : 'Este'} ${esc(low)}`; };
 function casaHTML() {
   const name = (S.cfg.name || '').trim();
   const d = new Date();
   const mode = S.cfg.bookSort || 'recente';
   const cols = [2, 3, 4].includes(S.cfg.bookCols) ? S.cfg.bookCols : 3;
-  const books = sortedBooks().map((b) => {
+  const card = (b) => {
     const n = liveSheets(b).length;
     return `<a class="bk" href="#c/${b.id}">${bookCover(b)}<b>${b.fav ? `<i class="star" aria-label="Favorito">${STAR(true)}</i>` : ''}${esc(b.name)}</b><span>${n ? n + (n === 1 ? ' folha' : ' folhas') : 'vazio'}</span></a>`;
-  }).join('');
+  };
+  const all = sortedBooks(), favs = all.filter((b) => b.fav).map(card).join(''), rest = all.filter((b) => !b.fav).map(card).join('');
+  const pq = PLISTS().filter((L) => !L.arch && pitems(L).length).map((L) => `<a href="#periodo/${L.id}">${periodLabel(L)}</a>`).join('');
+  const quick = `<div class="quick"><a href="#dia">Hoje</a><a href="#semana">Esta semana</a><a href="#mes">Este mês</a><a href="#ano">Este ano</a>${pq}</div>`;
   return `<a class="gear" href="#ajustes" aria-label="Ajustes">${biSvg('ajustes')}</a><header class="hello"><h1>${greeting()}${name ? ', ' + esc(name) : ''}</h1><p class="sub">${cap(DIAS[d.getDay()])}, ${d.getDate()} de ${MESES[d.getMonth()]}</p></header>
     <div class="sortrow"><span class="sorts">${[['recente', 'mexidos por último'], ['alfa', 'A–Z']].map(([v, l]) => `<button class="lk${mode === v ? ' on' : ''}" data-bsort="${v}" aria-pressed="${mode === v}">${l}</button>`).join('')}</span>
       <span class="sorts" aria-label="Cadernos por linha">${[2, 3, 4].map((n) => `<button class="lk${cols === n ? ' on' : ''}" data-bcols="${n}" aria-pressed="${cols === n}" aria-label="${n} por linha">${n}</button>`).join('')}<span class="muted">por linha</span></span></div>
-    <div class="lib bc${cols}">${books}<button class="bk" data-newbook><span class="cover new"><span>+</span></span><b>Novo caderno</b><span>&nbsp;</span></button></div>
-    <div class="quick"><a href="#dia">Hoje</a><a href="#semana">Esta semana</a><a href="#mes">Este mês</a><a href="#ano">Este ano</a></div>${loginHint()}`;
+    ${favs ? `<div class="lib bc${cols}">${favs}</div>` : ''}${quick}
+    <div class="lib bc${cols}">${rest}<button class="bk" data-newbook><span class="cover new"><span>+</span></span><b>Novo caderno</b><span>&nbsp;</span></button></div>${loginHint()}`;
 }
 function bookHTML(b) {
   const sheets = liveSheets(b);
@@ -2196,6 +2258,13 @@ function tileSheet(tid) {
     ${t.type === 'mes' && t.cview !== 'dia' && PLISTS().length ? `<p class="lab">O que o calendário mostra</p>${seg('plist', t.plist || '', [['', p.kind === 'r' ? 'Este período' : 'O mês'], ...PLISTS().map((L) => [L.id, 'Período: ' + (L.name || 'Períodos')])])}<p class="muted">Com uma lista de períodos, o calendário mostra só os dias do período dessa lista em que a página está (ex.: o semestre do dia).</p>` : ''}
     ${t.type === 'mes' && (p.kind === 'r' || t.plist) ? `<p class="lab">No período</p>${seg('pcal', t.pcal || 'mes', [['mes', 'Mês a mês (só os dias do período)'], ['todos', 'Todos os dias do período']])}` : ''}
     ${t.type === 'mes' || t.type === 'semana' ? `<p class="lab">Ao tocar num dia</p>${seg('calclick', t.calClick === 'dia' ? 'dia' : 'mostrar', [['mostrar', 'Abrir o resumo do dia'], ['dia', 'Ir direto para o dia']])}<p class="muted">O resumo mostra os eventos da agenda e as tarefas daquele dia, com o botão “Ir para o dia”.</p>` : ''}
+    ${t.type === 'mes' && t.cview !== 'dia' ? `<details class="help" data-ts="calcores"${TS_OPEN.has('calcores') ? ' open' : ''}><summary>Dias vizinhos e cores dos dias</summary>
+      <p class="lab">Dias do mês anterior e do seguinte</p>${seg('adj', t.adj === false ? 0 : 1, [[1, 'Mostrar'], [0, 'Não mostrar']])}
+      <p class="muted">Completam as semanas do começo e do fim do mês.${t.plist || p.kind === 'r' ? ' No período, só aparecem os que estão dentro dele.' : ''}</p>
+      ${t.adj === false ? '' : `<p class="lab">Cor dos dias vizinhos</p>${swatches('adjc', t.adjc)}`}
+      <p class="lab">Cor do sábado</p>${swatches('satc', t.satc)}
+      <p class="lab">Cor do domingo</p>${swatches('sunc', t.sunc)}</details>` : ''}
+    ${t.type === 'semana' ? `<details class="help" data-ts="calcores"${TS_OPEN.has('calcores') ? ' open' : ''}><summary>Cores do sábado e do domingo</summary><p class="lab">Sábado</p>${swatches('satc', t.satc)}<p class="lab">Domingo</p>${swatches('sunc', t.sunc)}</details>` : ''}
     ${t.type === 'mes' ? `<p class="lab">Em cada dia</p>${seg('calshow', t.calShow || 'simbolos', [['simbolos', 'Símbolos'], ['texto', 'Texto das tarefas'], ['nada', 'Só o número']])}
       <p class="lab">Colorir os dias por</p><select data-calheat aria-label="Colorir dias"><option value="">nada</option><option value="humor"${t.calHeat === 'humor' ? ' selected' : ''}>humor</option>${S.cfg.habits.map((h) => `<option value="${h.id}"${t.calHeat === h.id ? ' selected' : ''}>hábito: ${esc(h.name)}</option>`).join('')}</select>` : ''}
     ${t.type === 'habitos' ? `<div class="row">${seg('hstreak', t.hstreak === false ? 0 : 1, [[1, 'Mostrar sequência'], [0, 'Sem sequência']])}</div>` : ''}
@@ -2207,6 +2276,7 @@ function tileSheet(tid) {
     ${tsec('titulo', 'Título e texto', `
     <label class="f">Título ou pergunta<input data-ttl value="${esc(t.title)}" placeholder="Ex.: Pelo que sou grata hoje?"></label>
     <div class="row">${seg('show', t.showTitle ? 1 : 0, [[1, 'Mostrar título'], [0, 'Sem título']])}</div>
+    ${t.isInner ? '' : `<p class="lab">Recolher</p>${seg('tog', t.tog ? 1 : 0, [[0, 'Sempre aberta'], [1, 'Pode recolher']])}<p class="muted">${t.tog ? 'Toque no título para recolher a grade e deixar só ele; toque de novo para abrir.' + (t.title ? '' : ' Sem título, aparece o nome do tipo.') : 'Com “Pode recolher”, um toque no título deixa só ele à mostra.'}</p>`}
     ${t.showTitle ? `<div class="row">${seg('tf', t.tf || 'sans', [['sans', 'Normal'], ['serif', '<span class="serif">Serifada</span>']])}</div><div class="row">${seg('tsz', t.tsz || 'm', [['p', 'P'], ['m', 'M'], ['g', 'G']])}<div class="seg"><button data-fmt="tb" aria-pressed="${!!t.tb}"><b>N</b></button><button data-fmt="ti" aria-pressed="${!!t.ti}"><i>I</i></button></div></div>${swatches('tc', t.tc)}` : '<p class="muted">Sem título a grade começa direto no conteúdo. O texto acima vira a dica do campo.</p>'}
     ${t.type === 'texto' || t.type === 'nota' ? `<p class="lab">Aparência do texto</p><div class="row">${seg('xs', t.xs || 'm', [['p', 'P'], ['m', 'M'], ['g', 'G'], ['gg', 'GG']])}${seg('xa', t.xa || 'esq', [['esq', 'Esquerda'], ['centro', 'Centro'], ['dir', 'Direita']])}</div>
       <div class="row">${seg('xf', t.xf || 'sans', [['sans', 'Normal'], ['serif', '<span class="serif">Serifada</span>']])}${t.type === 'texto' ? seg('xl', t.xl || '', [['', 'Liso'], ['pautado', 'Pautado'], ['pontilhado', 'Pontilhado'], ['quadriculado', 'Quadriculado']]) : ''}</div>` : ''}
@@ -2283,6 +2353,8 @@ function tileSheet(tid) {
       else if (d.crsym) { const [i, v] = d.crsym.split('|'); t.crules[+i].sym = v === '1'; }
       else if ('tpull' in d) { closeSheet(); return pullSheet({ tile: t, page: p }); }
       else if (d.trday) t.rday = d.trday;
+      else if (d.tog) { t.tog = d.tog === '1'; if (!t.tog) delete t.coll; }
+      else if (d.adj) t.adj = d.adj === '1';
       else if (d.tapon) { const c = NT.connFor(t); if (c) { (c.autoPull ||= {}).on = d.tapon === '1'; saveCfg(); if (c.autoPull.on) { toast('Trazer automático ligado'); autoPull(true, c.id); } } }
       else if ('tsend' in d) { closeSheet(); return sendSheet({ tile: t, page: p }); }
       else if (d.sdue) t.showDue = d.sdue === '1';
@@ -2950,6 +3022,7 @@ view.addEventListener('click', async (e) => {
 function pageClick(b, d, t, it, dp = cur, lt = t) {
   const p = cur;
   if ('tmenu' in d) return tileSheet(lt.id);
+  if ('tgl' in d && lt) { lt.coll = !lt.coll; commit(cur); refreshTile(lt.id); return; }
   if ('tsendb' in d) return sendTile(cur, lt);
   if ('plus' in d && lt) { ADDING = lt.id; refreshTile(lt.id); view.querySelector(`[data-tile="${lt.id}"] .addin`)?.focus(); return; }
   if ('zoom' in d && t) { ZOOM = lt.id; document.body.classList.add('zooming'); refreshTile(lt.id); return; }
@@ -3269,11 +3342,16 @@ function booksClick(b, d) {
 }
 
 function periodosHTML() {
-  return PLISTS().map((L) => `<div class="rot" data-pl="${L.id}">
-    <div class="er"><input data-plname value="${esc(L.name || '')}" placeholder="Nome da lista (ex.: Faculdade)" aria-label="Nome da lista"><button class="ib sm" data-pldel aria-label="Apagar lista">×</button></div>
+  const ls = PLISTS(), act = ls.filter((L) => !L.arch), arch = ls.filter((L) => L.arch);
+  return act.map(plHTML).join('') + (arch.length ? `<details class="help"><summary>Arquivadas (${arch.length})</summary>${arch.map((L) => `<div class="rot arch" data-pl="${L.id}"><div class="er"><b class="grow">${esc(L.name || 'Períodos')}</b><button class="lk" data-plarch>desarquivar</button><button class="ib sm" data-pldel aria-label="Apagar lista">×</button></div><p class="muted">Não aparece na página dos cadernos. Calendários, filtros e atalhos que já usam a lista continuam funcionando.</p></div>`).join('')}</details>` : '');
+}
+function plHTML(L) {
+  return `<div class="rot" data-pl="${L.id}">
+    <div class="er"><input data-plname value="${esc(L.name || '')}" placeholder="Nome (ex.: Semestre, Trimestre)" aria-label="Nome da lista"><button class="ib sm" data-pldel aria-label="Apagar lista">×</button></div>
+    <div class="row">${seg('plart', L.art === 'esta' ? 'esta' : 'este', [['este', 'Este'], ['esta', 'Esta']])}<span class="muted grow">Na página dos cadernos: “${periodLabel(L)}”</span><button class="lk" data-plarch>arquivar</button></div>
     ${pitems(L).concat((L.items || []).filter((x) => !(isDate(x.start) && isDate(x.end)))).map((x) => `<div class="pit${pcurrent(L)?.id === x.id ? ' now' : ''}" data-pi="${x.id}"><input data-piname value="${esc(x.name || '')}" placeholder="Nome (ex.: 2027.1)" aria-label="Nome do período"><div class="row"><input type="date" data-pis value="${x.start || ''}" aria-label="Começo"><span class="muted">a</span><input type="date" data-pie value="${x.end || ''}" aria-label="Fim"><button class="ib sm" data-pidel aria-label="Apagar período">×</button></div></div>`).join('')}
     <div class="chips"><button data-piadd>+ período</button>${pitems(L).length ? `<a class="btn" href="#periodo/${L.id}">Abrir</a>` : ''}</div>
-    ${L.tpl ? '<p class="muted">Novos períodos nascem com o modelo desta lista.</p>' : '<p class="muted">Para escolher as grades dos novos períodos, monte uma página de período e use, no lápis, “Usar como modelo”.</p>'}</div>`).join('');
+    ${L.tpl ? '<p class="muted">Novos períodos nascem com o modelo desta lista.</p>' : '<p class="muted">Para escolher as grades dos novos períodos, monte uma página de período e use, no lápis, “Usar como modelo”.</p>'}</div>`;
 }
 const TMR = new Map();
 /** Dias da semana oferecidos nos itens: os da regra "dias da semana", se houver; senão todos. */
@@ -3543,7 +3621,9 @@ async function settingsClick(b, d) {
   if ('plnew' in d) { const t = today(), x = parse(t); PLISTS().push({ id: uid(), name: 'Períodos', items: [{ id: uid(), name: 'Período 1', start: t, end: ymd(new Date(x.getFullYear(), x.getMonth() + 3, x.getDate() - 1)) }] }); saveCfg(); render(); return; }
   if (PL) {
     const piEl = b.closest('[data-pi]'), PI = piEl && PL.items.find((x) => x.id === piEl.dataset.pi);
-    if ('pldel' in d) { if (!confirm('Apagar esta lista de períodos? As páginas que já têm conteúdo ficam guardadas, mas sem acesso pela lista.')) return; S.cfg.periodos = PLISTS().filter((x) => x !== PL); }
+    if ('plarch' in d) { PL.arch = !PL.arch; toast(PL.arch ? 'Lista arquivada' : 'Lista de volta'); }
+    else if (d.plart) PL.art = d.plart;
+    else if ('pldel' in d) { if (!confirm('Apagar esta lista de períodos? As páginas que já têm conteúdo ficam guardadas, mas sem acesso pela lista.')) return; S.cfg.periodos = PLISTS().filter((x) => x !== PL); }
     else if ('piadd' in d) { const xs = pitems(PL), last = xs.at(-1); const st = last ? ymd(addDays(parse(last.end), 1)) : today(); const len = last ? daysIn(last.start, last.end) : 90; PL.items.push({ id: uid(), name: 'Período ' + (PL.items.length + 1), start: st, end: ymd(addDays(parse(st), len - 1)) }); }
     else if ('pidel' in d && PI) { if (!confirm('Apagar este período?')) return; PL.items = PL.items.filter((x) => x !== PI); }
     else return;

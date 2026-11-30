@@ -106,3 +106,20 @@ Veja `NOTION.md` (conector na Cloudflare, vários bancos, regras, templates, fó
   - Cada item pode ter o dia da semana em que precisa ser feito, mostrado ao lado como dia da semana ou como data, ou nada.
 - **Grade "Rotina"** (tipo, no ⋯): escolha a rotina e, em cada grade, se mostra todas as tarefas, só as do dia, ou as do dia e as sem dia.
 - **Quando acontece:** além de dias da semana, dia do mês e "1ª segunda do mês", há "a nª [dia] depois de…". O "depois de" pode ser a nª [dia] do mês, um dia do mês ou uma data. Vale também para os modelos.
+
+## Períodos na página dos cadernos
+
+- Ao lado de "Hoje · Esta semana · Este mês · Este ano" aparece "Este [nome]" (ou "Esta", que se escolhe em Ajustes › Períodos) de cada lista de períodos, levando ao período de hoje.
+- Esses atalhos ficam depois dos cadernos favoritos e antes dos outros.
+- Em Ajustes › Períodos, "arquivar" tira a lista da página dos cadernos. Ela vai para "Arquivadas", onde dá para desarquivar.
+
+## Calendário: dias vizinhos e cores
+
+- O calendário do mês completa a primeira e a última semana com os dias do mês anterior e do seguinte. No calendário de período, só aparecem os que estão dentro do período. Dá para desligar.
+- Em ⋯ › Dias vizinhos e cores dos dias, escolhe-se a cor dos dias vizinhos, do sábado e do domingo. O calendário da semana também tem as cores de sábado e domingo.
+
+## Recolher grades
+
+- No ⋯ da grade › Título e texto › Recolher › "Pode recolher": um toque no título recolhe a grade, deixando só o título com uma setinha; outro toque abre. Se a grade não tem título, aparece o nome do tipo.
+- Cada grade lembra se está recolhida. No modo de edição ela aparece aberta, para dar para mexer.
+- Na página que rola, o que está abaixo sobe. Na página que preenche a tela (paisagem ou "Caber na tela"), nenhuma grade troca de lugar: a grade logo abaixo da recolhida, na mesma coluna, cresce para ocupar o espaço. Se não houver grade abaixo, cresce a de cima.
