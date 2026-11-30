@@ -86,6 +86,28 @@ const MES3 = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'ou
 const lastOf = (d) => new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
 /** Esse dia é o n-ésimo (1–5, ou -1 = último) dia da semana wd do mês? */
 const isNth = (d, n, wd) => d.getDay() === +wd && (+n === -1 ? d.getDate() + 7 > lastOf(d) : Math.ceil(d.getDate() / 7) === +n);
+/** Data do n-ésimo (−1 = último) dia da semana wd no mês de m0. */
+function nthDate(m0, n, wd) {
+  if (+n === -1) { let d = new Date(m0.getFullYear(), m0.getMonth(), lastOf(m0), 12); while (d.getDay() !== +wd) d = addDays(d, -1); return d; }
+  let d = new Date(m0.getFullYear(), m0.getMonth(), 1, 12); while (d.getDay() !== +wd) d = addDays(d, 1);
+  const r = addDays(d, 7 * (+n - 1)); return r.getMonth() === m0.getMonth() ? r : null;
+}
+/** "a 2ª terça depois de X": X pode ser a n-ésima [dia] do mês, um dia do mês ou uma data. */
+function aposHit(w, d) {
+  const refs = [], key = ymd(d), awd = +(w.awd ?? 2), an = +(w.an ?? 1);
+  if (w.ref === 'data') { if (isDate(w.rdate)) refs.push(parse(w.rdate)); }
+  else for (const off of [-2, -1, 0]) {
+    const m0 = new Date(d.getFullYear(), d.getMonth() + off, 1, 12);
+    if (w.ref === 'diames') { const n = +(w.rdom ?? 1), L = lastOf(m0); refs.push(new Date(m0.getFullYear(), m0.getMonth(), n === -1 ? L : Math.min(n, L), 12)); }
+    else { const r = nthDate(m0, w.rn ?? 1, w.rwd ?? 1); if (r) refs.push(r); }
+  }
+  return refs.some((r) => {
+    let t = addDays(r, 1); while (t.getDay() !== awd) t = addDays(t, 1);
+    if (an === -1) { if (t.getMonth() !== r.getMonth()) return false; while (addDays(t, 7).getMonth() === r.getMonth()) t = addDays(t, 7); }
+    else t = addDays(t, 7 * (an - 1));
+    return ymd(t) === key;
+  });
+}
 // ---------------- modelos com regras ----------------
 // S.cfg.modelos = [{id, name, kind: dia|semana|mes|ano|folha, tiles, when: {mode, wd, dom, n, nwd, months}}]
 // A ordem é a prioridade: vale o primeiro que servir; se nenhum servir, vale o modelo padrão.
@@ -98,6 +120,7 @@ function condMatch(w, kn, key) {
     if (w.mode === 'semana') return (w.wd || []).includes(d.getDay());
     if (w.mode === 'diames') return (w.dom || []).some((n) => +n === d.getDate() || (+n === -1 && d.getDate() === lastOf(d)));
     if (w.mode === 'nesimo') return isNth(d, w.n ?? 1, w.nwd ?? 1);
+    if (w.mode === 'apos') return aposHit(w, d);
     const ws = weekStartOf(d);
     if (w.mode === 'primeira') return ymd(ws) <= ymd(new Date(d.getFullYear(), d.getMonth(), 1));
     if (w.mode === 'ultima') return ymd(addDays(ws, 6)) >= ymd(new Date(d.getFullYear(), d.getMonth(), lastOf(d)));
@@ -154,8 +177,15 @@ function condSummary(w, kind) {
     primeira: sem ? 'primeira semana de cada mês' : 'dias da primeira semana de cada mês',
     ultima: sem ? 'última semana de cada mês' : 'dias da última semana de cada mês',
     meses: w.months?.length ? 'nos meses ' + w.months.map((i) => MES3[i]).join(', ') : 'escolha os meses',
+    apos: w.mode === 'apos' ? aposSummary(w) : '',
   }[w.mode || 'manual'] || '';
   return txt + (w.mode && w.mode !== 'manual' && w.mode !== 'meses' ? mo : '');
+}
+function aposSummary(w) {
+  const g = (wd) => ![0, 6].includes(+wd), nt = (n, wd) => (+n === -1 ? (g(wd) ? 'última' : 'último') : n + (g(wd) ? 'ª' : 'º'));
+  const rwd = w.rwd ?? 1, awd = w.awd ?? 2;
+  const ref = w.ref === 'data' ? (isDate(w.rdate) ? 'de ' + fmtShort(w.rdate) + '/' + w.rdate.slice(0, 4) : 'de uma data') : w.ref === 'diames' ? (+w.rdom === -1 ? 'do último dia do mês' : 'do dia ' + (w.rdom ?? 1) + ' do mês') : `${g(rwd) ? 'da' : 'do'} ${nt(w.rn ?? 1, rwd)} ${WDN[rwd]} do mês`;
+  return `${g(awd) ? 'a' : 'o'} ${nt(w.an ?? 1, awd)} ${WDN[awd]}${+(w.an ?? 1) === -1 ? ' do mês' : ''} depois ${ref}`;
 }
 function tplSummary(m) {
   const cs = condsOf(m);
@@ -218,28 +248,164 @@ function adaptTiles(tiles, m, target) {
   }
   return tiles;
 }
+// ---------------- quando acontece (recorrentes e rotinas) ----------------
+const whenOf = (o) => ((o.when ||= {}).conds ||= [{ mode: 'semana', wd: [1] }]);
+function whenMatch(o, key) {
+  const cs = whenOf(o);
+  if (!cs.length || cs[0].mode === 'manual') return false;
+  let ok = condMatch(cs[0], 'dia', key);
+  for (const c of cs.slice(1)) { const x = condMatch(c, 'dia', key); ok = c.join === 'ou' ? ok || x : ok && x; }
+  return ok;
+}
+const whenSummary = (o) => { const cs = whenOf(o); return cs.length && cs[0].mode !== 'manual' ? cap(cs.map((c, i) => (i ? (c.join === 'ou' ? ' ou ' : ' e ') : '') + condSummary(c, 'dia')).join('')) : 'Só quando eu puser'; };
+function nextOccs(o, from = today(), n = 1, lim = 800) {
+  const out = []; let d = parse(from);
+  for (let i = 0; i < lim && out.length < n; i++, d = addDays(d, 1)) { const k = ymd(d); if (whenMatch(o, k)) out.push(k); }
+  return out;
+}
+/** Lista do dia onde entram as recorrentes (a marcada para isso, ou a primeira lista própria). */
+function dayList(p) {
+  let t = p.tiles.find((x) => x.type === 'lista' && x.rot === true && !x.link) || p.tiles.find((x) => x.type === 'lista' && !x.link && x.rot !== false && !x.rtid);
+  if (!t) { t = tile('lista', { title: 'Tarefas', showTitle: false }); p.tiles.unshift(t); }
+  return t;
+}
+// ---------------- tarefas recorrentes ----------------
+// S.cfg.recorrentes = [{id, text, cat, when:{conds}, next, inst:{pg, tile, item}}]
+// Existe só a próxima: quando o dia dela passa, entra a seguinte.
+function findItem(ref) {
+  const p = ref && S.pages[ref.pg]; if (!p || p.del) return null;
+  for (const t of p.tiles) { const it = (t.items || []).find((x) => x.id === ref.item); if (it) return { p, t, it }; }
+  return null;
+}
+function applyRecurring() {
+  const td = today(); let dirty = false;
+  for (const r of S.cfg.recorrentes || []) {
+    if (!String(r.text || '').trim()) continue;
+    const nx = nextOccs(r, td)[0] || null;
+    if (r.next && r.next >= td && r.next !== nx) { // a regra mudou: a que ainda não foi feita sai
+      const f2 = findItem(r.inst);
+      if (f2 && !f2.it.done) { f2.t.items.splice(f2.t.items.indexOf(f2.it), 1); savePage(f2.p); if (f2.it.nid) NT.queueArchive(f2.it.nid); }
+      r.next = null; r.inst = null; dirty = true;
+    }
+    if (!nx || r.next === nx) continue;
+    const p = getPage('d', nx), id = 'rc' + r.id.slice(0, 8) + nx.replace(/-/g, '');
+    if (!p.tiles.some((t) => (t.items || []).some((x) => x.id === id))) {
+      const t = dayList(p);
+      t.items.push({ id, text: r.text, cat: r.cat || S.cfg.cats[0]?.id, done: false, due: nx, created: td, props: {}, rec: r.id });
+      delete p.virtual; savePage(p);
+      NT.queueItem(p.id, t.id, id); // lista que manda sozinha para o Notion: a recorrente vai junto
+      r.inst = { pg: p.id, tile: t.id, item: id };
+    }
+    r.next = nx; dirty = true;
+  }
+  if (dirty) saveCfg();
+}
+let recT = null;
+const recurSoon = (ms = 600) => { clearTimeout(recT); recT = setTimeout(() => { try { applyRecurring(); } catch (e) { console.warn(e); } }, ms); };
 // ---------------- rotinas ----------------
-// S.cfg.rotinas = [{id, name, days:[0..6], items:[{id, text, cat}]}]
-/** Coloca as tarefas das rotinas do dia numa lista do dia (hoje e dias à frente; o passado fica como está). */
+// S.cfg.rotinas = [{id, name, v:2, ls, group: dia|semana|mes|pper:<lista>, when:{conds}, items:[{id, text, cat}]}]
+// Cada ocorrência é UMA lista (página 'rt-…'), mostrada em todos os dias do mesmo grupo (ex.: terça e quarta da mesma semana).
+function rtGroup(r, k) {
+  const g = r.group || 'dia';
+  if (g === 'semana') return ymd(weekStartOf(parse(k)));
+  if (g === 'mes') return k.slice(0, 7);
+  if (g.startsWith('pper:')) { const L = plist(g.slice(5)), P = L && pitems(L).find((x) => x.start <= k && k <= x.end); return P ? 'p' + P.id : k; }
+  return k;
+}
+const rtId = (r, gk) => 'rt-' + r.id + '-' + gk;
+/** Dias em que a rotina acontece dentro de um grupo (ex.: a terça e a quarta daquela semana). */
+function rtDays(r, k) {
+  const g = r.group || 'dia';
+  let a = k, b = k;
+  if (g === 'semana') { a = ymd(weekStartOf(parse(k))); b = ymd(addDays(parse(a), 6)); }
+  else if (g === 'mes') { a = k.slice(0, 7) + '-01'; b = ymd(new Date(+k.slice(0, 4), +k.slice(5, 7), 0, 12)); }
+  else if (g.startsWith('pper:')) { const L = plist(g.slice(5)), P = L && pitems(L).find((x) => x.start <= k && k <= x.end); if (P) { a = P.start; b = P.end; } }
+  const out = [];
+  for (let d = parse(a); ymd(d) <= b; d = addDays(d, 1)) if (whenMatch(r, ymd(d))) out.push(ymd(d));
+  return out.length ? out : [k];
+}
+/** Data em que cada item precisa ser feito: o dia da semana escolhido no item, ou o próprio dia (em rotinas de um dia só). */
+function rtDue(r, ri, days) {
+  if (ri.wd != null && ri.wd !== '') return days.find((k) => parse(k).getDay() === +ri.wd) || '';
+  return (r.group || 'dia') === 'dia' || days.length === 1 ? days[0] : '';
+}
+const rtItems = (r, days) => (r.items || []).filter((ri) => String(ri.text || '').trim()).map((ri) => ({ id: uid(), text: ri.text, cat: ri.cat || S.cfg.cats[0]?.id, done: false, created: today(), props: {}, rid: ri.id, due: rtDue(r, ri, days) }));
+const rtShow = (r) => ({ showDue: (r.show || 'nada') !== 'nada', dueFmt: r.show === 'dia' ? 'wd' : '' });
+function ensureInst(r, gk, k) {
+  const id = rtId(r, gk);
+  if (!S.pages[id] || S.pages[id].del) savePage({ id, kind: 'rt', key: r.id + '|' + gk, rid: r.id, gk, tiles: [{ id: 'L', type: 'lista', ls: r.ls || 'check', title: r.name || 'Rotina', showTitle: true, ...rtShow(r), items: rtItems(r, rtDays(r, k || today())) }] });
+  return id;
+}
+function routineTile(r, gk) { return { id: 'rt-' + r.id.slice(0, 8), type: 'lista', w: 6, title: '', showTitle: true, items: [], link: { pg: rtId(r, gk), tile: 'L' }, rtid: r.id }; }
+/** Põe nas páginas de dia as rotinas daquele dia (como grade ligada à lista da ocorrência). */
 function applyRoutines(p) {
-  if (p.key < today()) return;
-  const wd = parse(p.key).getDay();
-  const rs = (S.cfg.rotinas || []).filter((r) => (r.days || []).includes(wd) && r.items?.length);
+  const rs = (S.cfg.rotinas || []).filter((r) => r.v === 2 && whenMatch(r, p.key));
   if (!rs.length) return;
-  const t = p.tiles.find((x) => x.type === 'lista' && x.rot === true) || p.tiles.find((x) => x.type === 'lista' && !x.link && x.rot !== false);
-  if (!t) return;
-  const seen = (p.rotSeen ||= []);
+  const seen = (p.rtSeen ||= []);
   let changed = false;
-  for (const r of rs) for (const ri of r.items) {
-    if (seen.includes(ri.id) || !String(ri.text || '').trim()) continue;
-    seen.push(ri.id);
-    t.items.push({ id: 'r' + ri.id + p.key.replace(/-/g, ''), text: ri.text, cat: ri.cat || S.cfg.cats[0]?.id, done: false, created: p.key, props: {}, rid: ri.id });
-    changed = true;
+  for (const r of rs) {
+    if (seen.includes(r.id) || p.tiles.some((t) => t.rtid === r.id)) continue;
+    const gk = rtGroup(r, p.key);
+    if (p.key < today() && !S.pages[rtId(r, gk)]) continue; // não cria rotina no passado
+    ensureInst(r, gk, p.key);
+    p.tiles.push(routineTile(r, gk));
+    seen.push(r.id); changed = true;
   }
   if (changed && !p.virtual) savePage(p);
 }
+/** Grade de rotina: aponta para a lista da ocorrência do grupo da página (num modelo, a de hoje). */
+function fixRtLink(p, t) {
+  const r = rotOf(t.rtid); if (!r) return false;
+  const k = ['t', 'x'].includes(p.kind) ? today() : ctxDay(p), gk = rtGroup(r, k), id = rtId(r, gk);
+  if (t.link?.pg === id) return false;
+  ensureInst(r, gk, k); t.link = { pg: id, tile: 'L' }; t.items ||= [];
+  return true;
+}
+function fixRtTiles(p) {
+  let ch = false;
+  for (const t of p.tiles || []) if (t.rtid && fixRtLink(p, t)) ch = true;
+  if (ch && !p.virtual) savePage(p);
+}
+/** Pôr uma rotina numa página qualquer (mesmo fora dos dias dela). */
+function putRoutineTile(p, r) {
+  const gk = rtGroup(r, ctxDay(p)); ensureInst(r, gk, ctxDay(p));
+  p.tiles.push({ ...routineTile(r, gk), id: 'rt-' + uid() });
+}
+/** Depois de mudar a rotina: as ocorrências de hoje em diante acompanham (o que já foi feito fica). */
+function syncRoutine(r) {
+  const done = new Set();
+  for (const k of nextOccs(r, today(), 60, 400)) {
+    const id = rtId(r, rtGroup(r, k)); if (done.has(id)) continue; done.add(id);
+    const inst = S.pages[id]; if (!inst || inst.del) continue;
+    const t = inst.tiles[0], days = rtDays(r, k); t.ls = r.ls || 'check'; t.title = r.name || 'Rotina'; Object.assign(t, rtShow(r));
+    const by = new Map(t.items.filter((x) => x.rid).map((x) => [x.rid, x])), out = [];
+    for (const ri of r.items || []) {
+      if (!String(ri.text || '').trim()) continue;
+      const x = by.get(ri.id);
+      if (x) { x.text = ri.text; x.cat = ri.cat || x.cat; if (!x.done) x.due = rtDue(r, ri, days); out.push(x); by.delete(ri.id); }
+      else out.push({ id: uid(), text: ri.text, cat: ri.cat || S.cfg.cats[0]?.id, done: false, created: today(), props: {}, rid: ri.id, due: rtDue(r, ri, days) });
+    }
+    for (const x of t.items) if (!x.rid || (by.has(x.rid) && x.done)) out.push(x);
+    t.items = out; savePage(inst);
+  }
+}
 function putRoutine(p, t, r) {
   for (const ri of r.items || []) if (String(ri.text || '').trim()) addItem(p, t, ri.text, ri.cat || S.cfg.cats[0]?.id);
+}
+/** Rotinas antigas (tarefas fixas por dia da semana) viram tarefas recorrentes. */
+function migrateRot() {
+  const old = (S.cfg.rotinas || []).filter((r) => r.v !== 2);
+  if (!old.length) return;
+  const td = today(), tp = S.pages['d-' + td];
+  for (const r of old) for (const ri of r.items || []) {
+    if (!String(ri.text || '').trim()) continue;
+    const rec = { id: ri.id, text: ri.text, cat: ri.cat, when: { conds: [{ mode: 'semana', wd: [...(r.days || [])] }] } };
+    const hit = tp && tp.tiles.flatMap((t) => (t.items || []).map((it) => ({ t, it }))).find(({ it }) => it.rid === ri.id);
+    if (hit) { rec.next = td; rec.inst = { pg: tp.id, tile: hit.t.id, item: hit.it.id }; }
+    (S.cfg.recorrentes ||= []).push(rec);
+  }
+  S.cfg.rotinas = S.cfg.rotinas.filter((r) => r.v === 2);
+  saveCfg();
 }
 /** Chave do período atual de cada modelo (para comparar com as versões). */
 function nowKey(kn) {
@@ -285,6 +451,7 @@ function getPage(kind, key) {
     if (lay && Object.keys(lay).length) p.lay = clone(lay);
   }
   if (kind === 'd') applyRoutines(p);
+  fixRtTiles(p);
   return p;
 }
 function commit(p = cur) {
@@ -1046,7 +1213,7 @@ function openLetter(t) {
 function tileHTML(lt, lp) {
   const S2 = src(lt), t0 = S2 ? S2.t : lt, p = S2 ? S2.p : lp;
   // a grade ligada usa o conteúdo da original, mas tamanho e título próprios
-  const t = S2 ? { ...t0, id: lt.id, w: lt.w, h: lt.h, ov: lt.ov, title: lt.title || t0.title, showTitle: lt.showTitle, tsz: lt.tsz, tf: lt.tf, tb: lt.tb, ti: lt.ti, tc: lt.tc, items: t0.items, link: lt.link, flt: lt.flt, crules: lt.crules, sort: lt.sort, showProps: lt.showProps ?? t0.showProps, doneLast: lt.doneLast, cper: lt.cper || t0.cper, cavg: lt.cavg, chist: lt.chist } : lt;
+  const t = S2 ? { ...t0, id: lt.id, w: lt.w, h: lt.h, ov: lt.ov, title: lt.title || t0.title, showTitle: lt.showTitle, tsz: lt.tsz, tf: lt.tf, tb: lt.tb, ti: lt.ti, tc: lt.tc, items: t0.items, link: lt.link, flt: lt.flt, crules: lt.crules, rday: lt.rday, rtid: lt.rtid, sort: lt.sort, showProps: lt.showProps ?? t0.showProps, doneLast: lt.doneLast, cper: lt.cper || t0.cper, cavg: lt.cavg, chist: lt.chist } : lt;
   const w = Math.min(lt._cols || 6, Math.max(1, Math.round(+t.w || lt._cols || 6))), h = +t.h || 0;
   const title = t.showTitle && t.title ? `<h2 class="tt ts-${t.tsz || 'm'}${t.tf === 'serif' ? ' serif' : ''}" style="${styleOf(t.tb, t.ti, t.tc)}">${esc(t.title)}</h2>` : '';
   let body = '';
@@ -1180,6 +1347,8 @@ function visibleItems(t, p = cur) {
   let list = t.items.filter((it) => {
     if (f.due && dueMatch(f, it, p) === !!f.dnot) return false;
     if (!condsMatch(f.more, it, p)) return false;
+    if (t.rday === 'dia' && it.due !== ctxDay(p)) return false;
+    if (t.rday === 'diasem' && it.due && it.due !== ctxDay(p)) return false;
     if (f.st === 'afazer' && it.done) return false;
     if (f.st === 'feitas' && !it.done) return false;
     if (f.cats?.length && !f.cats.includes(it.cat)) return false;
@@ -1256,7 +1425,7 @@ function listHTML(t, p, shown = p) {
     const st = (ls === 'simbolos' ? styleOf(k.b, k.i, k.tcol && !cr ? k.color : '') : '') + (cr ? ';' + crText(cr) : '');
     return `<li${cr ? ` style="--cr:${cr.color || CR_GRAY}"` : ''} class="it${cr ? ' crul' + (cr.sym ? ' crs' : '') : ''}${it.done ? ' done' : ''}${it.done && strike ? ' strike' : ''}${ls !== 'simbolos' && it.done && !strike ? ' dim' : ''}" data-item="${it.id}">
       ${ls === 'simbolos' && k.fix ? `<button class="sym ls-${ls} fixed" data-open aria-label="${esc(k.name)}: ${esc(it.text)}">${marker(t, it, i, crSym(cr))}</button>` : `<button class="sym ls-${ls}" data-toggle aria-label="${it.done ? 'Desmarcar' : 'Concluir'}: ${esc(it.text)}">${marker(t, it, i, crSym(cr))}</button>`}
-      <button class="tx" data-open style="${st}">${esc(it.text)}${it.due && t.showDue !== false ? `<span class="due${!it.done && it.due < today() ? ' late' : ''}">${fmtShort(it.due)}</span>` : ''}${(t.showProps || []).map((pid) => { const pr = S.cfg.props.find((x) => x.id === pid), tx = pr && propText(it, pr); return tx ? `<span class="pv">${esc(tx)}</span>` : ''; }).join('')}</button></li>`;
+      <button class="tx" data-open style="${st}">${esc(it.text)}${it.due && t.showDue !== false ? `<span class="due${!it.done && it.due < today() ? ' late' : ''}">${t.dueFmt === 'wd' ? DIAS3[parse(it.due).getDay()] : fmtShort(it.due)}</span>` : ''}${(t.showProps || []).map((pid) => { const pr = S.cfg.props.find((x) => x.id === pid), tx = pr && propText(it, pr); return tx ? `<span class="pv">${esc(tx)}</span>` : ''; }).join('')}</button></li>`;
   }).join('');
   const ph = !t.showTitle && t.title && !t.items.length ? t.title : 'Nova linha';
   const badge = editing && (filtered(t) || (t.sort && t.sort !== 'manual')) ? `<p class="fbadge">${filtered(t) ? `filtro: mostrando ${vis.length} de ${t.items.length}` : ''}${t.sort && t.sort !== 'manual' ? `${filtered(t) ? ' · ' : ''}ordem: ${{ prazo: 'prazo', simbolo: 'símbolo', alfa: 'A–Z', recentes: 'mais novas' }[t.sort]}` : ''}</p>` : '';
@@ -1832,7 +2001,7 @@ const OPEN_RULES = new Set();
 // ---------------- ajustes organizados em seções ----------------
 const SET_GROUPS = [
   ['Você', [['conta', 'Conta', 'Login e sincronização', ['Conta']], ['aparencia', 'Aparência e nome', 'Claro, escuro e como o app te chama', ['Seu nome', 'Aparência']], ['abertura', 'Abertura e barra de baixo', 'Página que abre o app e atalhos da barra', ['Ao abrir o app', 'Barra de baixo']]]],
-  ['Diário', [['periodos', 'Períodos', 'Trimestres, semestres da faculdade, férias…', ['Períodos']], ['simbolos', 'Símbolos', 'Formas, cores, atalhos e comportamento', ['Símbolos']], ['propriedades', 'Propriedades das tarefas', 'Campos extras das tarefas', ['Propriedades das tarefas']], ['rotinas', 'Rotinas', 'Tarefas fixas por dia da semana', ['Rotinas']], ['modelos', 'Modelos', 'Como nasce cada dia, semana, mês e ano', ['Modelos']]]],
+  ['Diário', [['periodos', 'Períodos', 'Trimestres, semestres da faculdade, férias…', ['Períodos']], ['simbolos', 'Símbolos', 'Formas, cores, atalhos e comportamento', ['Símbolos']], ['propriedades', 'Propriedades das tarefas', 'Campos extras das tarefas', ['Propriedades das tarefas']], ['recorrentes', 'Tarefas recorrentes', 'Repetem; a próxima entra quando passa o dia da anterior', ['Tarefas recorrentes']], ['rotinas', 'Rotinas', 'Listas com nome e ordem, que podem valer para vários dias', ['Rotinas']], ['modelos', 'Modelos', 'Como nasce cada dia, semana, mês e ano', ['Modelos']]]],
   ['Acompanhar', [['habitos', 'Hábitos', 'Os hábitos que você marca', ['Hábitos']], ['humor', 'Humor', 'Quais humores existem e suas cores', ['Humor']], ['contadores', 'Contadores', 'O que contar e as metas', ['Contadores']]]],
   ['Conexões', [['notion', 'Notion', 'Bancos, propriedades casadas e regras', ['Notion']], ['agenda', 'Google Agenda', 'Eventos no calendário do Ponto', ['Google Agenda']], ['avisos', 'Notificações', 'Lembretes para abrir o Ponto', ['Notificações']]]],
   ['Dados', [['dados', 'Exportar e cópia de segurança', 'Planilha por período e backup', ['Exportar planilha', 'Cópia de segurança']]]],
@@ -1876,7 +2045,8 @@ function settingsHTML() {
   <section class="set"><h2>Ao abrir o app</h2><select data-home aria-label="Página inicial">${homeOpts.map(([v, l]) => `<option value="${esc(v)}"${S.cfg.home === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></section>
   <section class="set"><h2>Símbolos</h2><p class="muted">Vazado é a fazer; preenchido é feito. Toque no símbolo ou na cor para trocar.</p>${editorRows('cats')}<button class="lk" data-newcat>+ novo símbolo</button></section>
   <section class="set"><h2>Períodos</h2><p class="muted">Listas de períodos com começo e fim que você escolhe (ex.: trimestres, períodos da faculdade, férias). Cada período tem a própria página, com setas para o anterior e o próximo e “ir para hoje”. Dá para pôr a lista na barra de baixo (Ajustes › Abertura e barra de baixo).</p>${periodosHTML()}<button class="lk" data-plnew>+ nova lista de períodos</button></section>
-  <section class="set"><h2>Rotinas</h2><p class="muted">Tarefas fixas que entram sozinhas na lista do dia nos dias da semana escolhidos (de hoje em diante). Também dá para pôr uma rotina em qualquer lista pelo ⋯ da grade.</p>${rotinasHTML()}<button class="lk" data-rotnew>+ nova rotina</button></section>
+  <section class="set"><h2>Tarefas recorrentes</h2><p class="muted">Uma tarefa que se repete. Só existe a próxima: ela entra no dia dela, e quando esse dia passa entra a seguinte. Vai para a primeira lista do dia (ou a marcada no ⋯ da grade).</p>${recHTML()}<button class="lk" data-recnew>+ tarefa recorrente</button></section>
+  <section class="set"><h2>Rotinas</h2><p class="muted">Uma lista com nome e itens em ordem (ex.: RG: planejar temas, mandar mensagem no grupo, enviar ata). Aparece como uma grade nos dias em que acontece. Em “Mesma lista”, os dias do mesmo grupo dividem a mesma lista: marcar na terça já aparece marcado na quarta; na semana seguinte é outra lista.</p>${rotinasHTML()}<button class="lk" data-rotnew>+ nova rotina</button></section>
   <section class="set"><h2>Hábitos</h2>${editorRows('habits')}<button class="lk" data-newhab>+ novo hábito</button></section>
   <section class="set"><h2>Humor</h2><p class="muted">Os humores da grade de humor, do pior para o melhor (de 2 a 9).</p>${moodsOf().map(([l, c], i) => `<div class="er" data-moodrow="${i}"><button class="swb" data-moodcolor style="background:${c}" aria-label="Cor"></button><input data-moodname value="${esc(l)}" aria-label="Nome do humor ${i + 1}">${i ? `<button class="ib sm" data-moodup aria-label="Subir">↑</button>` : ''}${moodsOf().length > 2 ? '<button class="ib sm" data-mooddel aria-label="Apagar">×</button>' : ''}</div>`).join('')}${moodsOf().length < 9 ? '<button class="lk" data-moodadd>+ humor</button>' : ''}</section>
   <section class="set"><h2>Contadores</h2><p class="muted">Para contar quantas vezes você fez algo. Coloque numa grade do tipo Contador.</p>${editorRows('counters')}<button class="lk" data-newcnt>+ novo contador</button></section>
@@ -1928,6 +2098,7 @@ function pageName(p) {
   if (p.kind === 'd') { const d = parse(p.key); return `Dia ${d.getDate()}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`; }
   if (p.kind === 'w') { const d = parse(p.key); return `Semana de ${d.getDate()}/${pad(d.getMonth() + 1)}`; }
   if (p.kind === 'm') { const d = parse(p.key + '-01'); return cap(MESES[d.getMonth()]) + ' ' + d.getFullYear(); }
+  if (p.kind === 'rt') return 'Rotina ' + (rotOf(p.rid)?.name || '');
   return p.id;
 }
 const linkLabel = (p, t) => `${pageName(p)} › ${t.title || TYPE_NAME[t.type] || 'grade'}`;
@@ -1951,7 +2122,8 @@ const tsec = (k, label, html, hide) => (hide === 'hide' || !String(html).replace
 const TYPE_GROUPS = [['Escrever', ['lista', 'texto', 'nota', 'imagem', 'carta']], ['Tempo', ['mes', 'semana', 'relogio', 'timer', 'contagem']], ['Acompanhar', ['habitos', 'contador', 'humor', 'resumo']]];
 function typeChips(t) {
   const name = Object.fromEntries(TYPES);
-  return TYPE_GROUPS.map(([g, vs]) => `<p class="lab">${g}</p><div class="chips types">${vs.filter((v) => name[v] && !(t.isInner && v === 'carta')).map((v) => `<button data-type="${v}" aria-pressed="${t.type === v}">${name[v]}</button>`).join('')}</div>`).join('');
+  const hasR = (S.cfg.rotinas || []).some((r) => r.v === 2);
+  return TYPE_GROUPS.map(([g, vs]) => `<p class="lab">${g}</p><div class="chips types">${vs.filter((v) => name[v] && !(t.isInner && v === 'carta')).map((v) => `<button data-type="${v}" aria-pressed="${t.type === v && !t.rtid}">${name[v]}</button>`).join('')}${g === 'Escrever' && hasR && !t.isInner ? `<button data-type="rotina" aria-pressed="${!!t.rtid}">Rotina</button>` : ''}</div>`).join('');
 }
 function tileSheet(tid) {
   const p = cur, t = findTile(p, tid);
@@ -1959,8 +2131,11 @@ function tileSheet(tid) {
   if (!t.type || (t.type === 'texto' && !t.text && !t.title)) TS_OPEN.add('tipo');
   if (t.type === 'lista' && (filtered(t) || (t.sort && t.sort !== 'manual'))) TS_OPEN.add('filtro');
   const draw = () => `<div class="shh"><h3>Grade</h3><button class="lk" data-close>pronto</button></div>
-    ${tsec('tipo', `Tipo: ${(TYPES.find(([v]) => v === t.type) || [, t.type])[1]}`, typeChips(t), t.link ? 'hide' : '')}
+    ${tsec('tipo', `Tipo: ${t.rtid ? 'Rotina' : (TYPES.find(([v]) => v === t.type) || [, t.type])[1]}`, typeChips(t), t.link && !t.rtid ? 'hide' : '')}
     ${tsec('conteudo', 'Conteúdo', `
+    ${t.rtid ? `<p class="lab">Rotina</p><select data-trt aria-label="Rotina">${(S.cfg.rotinas || []).filter((r) => r.v === 2).map((r) => `<option value="${r.id}"${r.id === t.rtid ? ' selected' : ''}>${esc(r.name || 'Rotina sem nome')}</option>`).join('')}</select>
+      <p class="lab">Nesta página, mostrar</p>${seg('trday', t.rday || 'todas', [['todas', 'Todas as tarefas'], ['dia', 'Só as do dia'], ['diasem', 'As do dia e as sem dia']])}
+      <p class="muted">É a mesma lista nos dias do mesmo grupo (${esc({ dia: 'cada dia', semana: 'semana', mes: 'mês' }[rotOf(t.rtid)?.group || 'dia'] || 'período')}); esta escolha vale só para esta grade. O dia de cada tarefa se escolhe em Ajustes › Rotinas.</p>` : ''}
     ${t.type === 'carta' ? cartaOpts(t) : ''}
     ${t.type === 'resumo' ? `<p class="lab">Período</p>${seg('rper', t.rper || '', [['', 'O da página'], ['dia', 'Dia'], ['semana', 'Semana'], ['mes', 'Mês'], ['ano', 'Ano']])}
       <p class="lab">Mostrar</p><div class="chips">${[['tarefas', 'Tarefas'], ['habitos', 'Hábitos'], ['contadores', 'Contadores'], ['humor', 'Humor']].map(([k, l]) => `<button data-rshow="${k}" aria-pressed="${(t.rshow || {})[k] !== false}">${l}</button>`).join('')}</div>` : ''}
@@ -1972,13 +2147,14 @@ function tileSheet(tid) {
       <div class="row"><input class="grow" data-nc placeholder="Novo contador (ex.: copos de água)" aria-label="Novo contador"><input data-ncg inputmode="numeric" placeholder="meta" aria-label="Meta" style="width:80px;flex:none"><button class="btn" data-newc>Criar</button></div>` : ''}
     ${t.type === 'lista' && !t.link ? `<p class="lab">Estilo da lista</p>${seg('ls', t.ls || 'simbolos', [['simbolos', 'Símbolos'], ['check', 'Caixinha'], ['bullets', 'Marcadores'], ['numeros', 'Números']])}
       <div class="row">${seg('sdue', t.showDue === false ? 0 : 1, [[1, 'Data ao lado'], [0, 'Sem data ao lado']])}</div>
-      ${p.kind === 'd' || p.kind === 't' && p.key === 'dia' || p.kind === 'x' ? `<p class="lab">Rotinas</p>${seg('trot', t.rot === true ? 'sim' : t.rot === false ? 'nao' : 'auto', [['auto', 'Na primeira lista'], ['sim', 'Entram nesta'], ['nao', 'Não entram aqui']])}` : ''}
-      ${(S.cfg.rotinas || []).length ? `<p class="lab">Pôr uma rotina agora</p><div class="chips">${S.cfg.rotinas.map((r) => `<button data-putrot="${r.id}">+ ${esc(r.name || 'Rotina')}</button>`).join('')}</div>` : ''}
+      ${p.kind === 'd' || p.kind === 't' && p.key === 'dia' || p.kind === 'x' ? `<p class="lab">Tarefas recorrentes</p>${seg('trot', t.rot === true ? 'sim' : t.rot === false ? 'nao' : 'auto', [['auto', 'Na primeira lista'], ['sim', 'Entram nesta'], ['nao', 'Não entram aqui']])}` : ''}
+      ${(S.cfg.rotinas || []).some((r) => r.v === 2) ? `<p class="lab">Copiar os itens de uma rotina para esta lista</p><div class="chips">${S.cfg.rotinas.filter((r) => r.v === 2).map((r) => `<button data-putrot="${r.id}">+ ${esc(r.name || 'Rotina')}</button>`).join('')}</div>` : ''}
       ${S.cfg.props.length ? `<p class="lab">Propriedades ao lado da tarefa</p><div class="chips">${S.cfg.props.map((pr) => `<button data-sprop="${pr.id}" aria-pressed="${(t.showProps || []).includes(pr.id)}">${esc(pr.name || 'Sem nome')}</button>`).join('')}</div>` : ''}
       ${(t.ls || 'simbolos') !== 'simbolos' ? `<div class="row">${seg('lstrike', t.lstrike === false ? 0 : 1, [[1, 'Riscar ao concluir'], [0, 'Não riscar']])}</div>` : '<p class="muted">Cada símbolo segue o que está em Ajustes › Símbolos.</p>'}
       ${NT.linked() && NT.conns().length ? `<p class="lab">Notion</p>
         <select data-tndb aria-label="Banco do Notion desta grade"><option value=""${!NT.connFor(t) ? ' selected' : ''}>Só no app (sem Notion)</option>${NT.conns().map((c) => `<option value="${c.id}"${t.ndb === c.id ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
-        ${NT.connFor(t) ? `<p class="muted">${NT.connFor(t).auto === false ? 'Este banco só recebe quando você manda.' : 'Tudo que entra nesta grade vai para lá.'}</p><div class="chips"><button data-tpull>Trazer…</button><button data-tsend>Enviar…</button></div>` : ''}` : ''}` : ''}
+        ${NT.connFor(t) ? `<p class="muted">${NT.connFor(t).auto === false ? 'Este banco só recebe quando você manda.' : 'Tudo que entra nesta grade vai para lá.'}</p><div class="chips"><button data-tpull>Trazer…</button><button data-tsend>Enviar…</button></div>
+        <p class="lab">Trazer sozinho deste banco</p>${seg('tapon', NT.connFor(t).autoPull?.on ? 1 : 0, [[0, 'Desligado'], [1, 'Ligado']])}` : ''}` : ''}` : ''}
     ${t.type === 'lista' ? `<details class="help" data-ts="filtro"${TS_OPEN.has('filtro') ? ' open' : ''}><summary>Filtro e ordem${t.link ? ' (só desta grade)' : ''}</summary>
         <p class="lab">Mostrar</p>${seg('fst', t.flt?.st || 'todas', [['todas', 'Todas'], ['afazer', 'A fazer'], ['feitas', 'Feitas']])}
         <p class="lab">Só estes símbolos</p><div class="chips cats">${S.cfg.cats.map((c) => `<button data-fcat="${c.id}" aria-pressed="${!!t.flt?.cats?.includes(c.id)}">${svg(c.shape, c.color, false, 16)} ${esc(c.name)}</button>`).join('')}</div>
@@ -2043,7 +2219,7 @@ function tileSheet(tid) {
     <p class="lab">Ligar a uma grade de outra página</p>
     <select data-tlink aria-label="Grade ligada"><option value="">Não ligada (conteúdo próprio)</option>${linkOptions(p, t)}</select>
     <p class="muted">${t.link ? 'Esta grade mostra e edita o conteúdo da original: o que mudar aqui muda lá. Tamanho e título continuam desta página.' : 'Ligada, ela mostra a mesma lista, texto ou contador de outra página, e tudo que você muda vale para as duas.'}</p>
-    `)}
+    `, t.rtid ? 'hide' : '')}
     ${t.type === 'lista' && NT.ready() ? tsec('notion', 'Notion', `
     ${t.type === 'lista' && NT.ready() ? `<p class="lab">Notion</p><div class="chips"><button data-tsend>Enviar agora o que esta grade mostra</button></div>${seg('sendbtn', t.sendBtn ? 1 : 0, [[0, 'Sem botão na grade'], [1, 'Botão de enviar na grade']])}<p class="muted">Envia só o que passa pelo filtro desta grade, mesmo com o envio automático desligado.</p>` : ''}
     `) : ''}
@@ -2070,7 +2246,9 @@ function tileSheet(tid) {
       else if (d.sealk) t.sealk = d.sealk;
       else if ('sealpick' in d) return pickSymbol(t.sealc || '#b43a2e', (v) => { t.seals = v; commit(p); tileSheet(tid); });
       else if ('envinner' in d) { if (!LETTER_OPEN.has(t.id) && t.lock) return toast('Abra a carta primeiro.'); return tileSheet(t.inner.id); }
+      else if (d.type === 'rotina') { t.type = 'lista'; t.items ||= []; t.rtid ||= (S.cfg.rotinas || []).find((r) => r.v === 2)?.id; if (!t.title) t.showTitle = true; fixRtLink(p, t); }
       else if (d.type) {
+        if (t.rtid) { delete t.rtid; delete t.rday; delete t.link; }
         t.type = d.type;
         if (t.type === 'carta' && !t.inner) t.inner = initType({ id: uid(), isInner: true, w: 6, h: 0, title: '', showTitle: false, type: 'texto' });
         if (t.type === 'lista') t.items ||= [];
@@ -2104,6 +2282,8 @@ function tileSheet(tid) {
       else if (d.crcol) { const [i, c] = d.crcol.split('|'); t.crules[+i].color = c; }
       else if (d.crsym) { const [i, v] = d.crsym.split('|'); t.crules[+i].sym = v === '1'; }
       else if ('tpull' in d) { closeSheet(); return pullSheet({ tile: t, page: p }); }
+      else if (d.trday) t.rday = d.trday;
+      else if (d.tapon) { const c = NT.connFor(t); if (c) { (c.autoPull ||= {}).on = d.tapon === '1'; saveCfg(); if (c.autoPull.on) { toast('Trazer automático ligado'); autoPull(true, c.id); } } }
       else if ('tsend' in d) { closeSheet(); return sendSheet({ tile: t, page: p }); }
       else if (d.sdue) t.showDue = d.sdue === '1';
       else if (d.trot) t.rot = d.trot === 'sim' ? true : d.trot === 'nao' ? false : undefined;
@@ -2200,6 +2380,7 @@ function tileSheet(tid) {
       }
       if (e.target.matches('[data-tcnt]')) { t.tcnt = e.target.value; commit(p); return; }
       if (e.target.matches('[data-calheat]')) { t.calHeat = e.target.value; commit(p); render(); return; }
+      if (e.target.matches('[data-trt]')) { t.rtid = e.target.value; fixRtLink(p, t); commit(p); render(); redraw(); return; }
       if (e.target.matches('select[data-xk], select[data-xv], select[data-xop]')) {
         const dd = e.target.dataset, [k, i] = (dd.xk || dd.xv || dd.xop).split('|'), c = condArr(t, k)[+i];
         if (!c) return;
@@ -2955,7 +3136,9 @@ function pullSheet(opts = {}) {
     <button class="btn wide" data-pr>Trazer de ${fmtR(parse(from), parse(to))}</button>
     ${conn?.schema ? pcondsHTML() : ''}
     <p class="msg">${busy ? 'Trazendo…' : esc(msg)}</p>
-    <p class="muted">Com período, vem o que tem data (Data, Prazo ou outra coluna de data) dentro dele. O que já está aqui é atualizado; o símbolo segue as regras desse banco.</p>`;
+    <p class="muted">Com período, vem o que tem data (Data, Prazo ou outra coluna de data) dentro dele. O que já está aqui é atualizado; o símbolo segue as regras desse banco.</p>
+    ${conn ? `<div class="apbox"><p class="lab">Trazer sozinho deste banco</p>${seg('papon', conn.autoPull?.on ? 1 : 0, [[0, 'Desligado'], [1, 'Ligado']])}
+      ${conn.autoPull?.on ? `${seg('paprange', conn.autoPull.range || 'semana', AP_RANGES)}<p class="muted">Ao abrir o app${(conn.autoPull.every ?? 15) ? ` e a cada ${conn.autoPull.every === 60 ? 'hora' : (conn.autoPull.every ?? 15) + ' min'}` : ''}, com as condições acima. Mais opções em Ajustes › Notion.</p>` : ''}</div>` : ''}`;
   const run = async (x, y, redraw) => {
     if (busy) return;
     if (!conn) { msg = 'Conecte um banco em Ajustes › Notion.'; redraw(); return; }
@@ -2973,6 +3156,8 @@ function pullSheet(opts = {}) {
     click(e, redraw) {
       const d = e.target.closest('button')?.dataset; if (!d) return;
       if (d.pconn) { conn = NT.connById(d.pconn); redraw(); }
+      else if (d.papon) { (conn.autoPull ||= {}).on = d.papon === '1'; saveCfg(); redraw(); if (conn.autoPull.on) { toast('Trazer automático ligado'); autoPull(true, conn.id); } }
+      else if (d.paprange) { (conn.autoPull ||= {}).range = d.paprange; saveCfg(); redraw(); }
       else if (d.pdest) { dest = d.pdest; redraw(); }
       else if ('pcadd' in d) { PC().list.push({ prop: '', op: '=', val: '' }); saveCfg(); redraw(); }
       else if (d.pcdel != null) { PC().list.splice(+d.pcdel, 1); saveCfg(); redraw(); }
@@ -3090,12 +3275,30 @@ function periodosHTML() {
     <div class="chips"><button data-piadd>+ período</button>${pitems(L).length ? `<a class="btn" href="#periodo/${L.id}">Abrir</a>` : ''}</div>
     ${L.tpl ? '<p class="muted">Novos períodos nascem com o modelo desta lista.</p>' : '<p class="muted">Para escolher as grades dos novos períodos, monte uma página de período e use, no lápis, “Usar como modelo”.</p>'}</div>`).join('');
 }
+const TMR = new Map();
+/** Dias da semana oferecidos nos itens: os da regra "dias da semana", se houver; senão todos. */
+const rtWds = (r) => { const w = whenOf(r).flatMap((c) => (c.mode === 'semana' ? c.wd || [] : [])); return w.length ? [...new Set(w)].sort((a, b) => ((a - (S.cfg.weekStart || 0) + 7) % 7) - ((b - (S.cfg.weekStart || 0) + 7) % 7)) : [0, 1, 2, 3, 4, 5, 6].map((i) => (i + (S.cfg.weekStart || 0)) % 7); };
+const rotOf = (id) => (S.cfg.rotinas || []).find((x) => x.id === id);
+function recHTML() {
+  return (S.cfg.recorrentes || []).map((r) => {
+    const c = catOf(r.cat), nx = r.next && r.next >= today() ? r.next : nextOccs(r)[0];
+    return `<div class="rot" data-rec="${r.id}"><div class="er"><button class="sym" data-reccat aria-label="Trocar símbolo">${svg(c.shape, c.color, false, 18)}</button><input data-rectext value="${esc(r.text || '')}" placeholder="Tarefa (ex.: pagar a luz)" aria-label="Tarefa"><button class="ib sm" data-recdel aria-label="Apagar">×</button></div>
+      <button class="whenb" data-recwhen><span>Repete</span><b>${esc(whenSummary(r))}</b><small>${nx ? 'próxima: ' + fmtShort(nx) : 'sem próxima'}</small></button></div>`;
+  }).join('');
+}
 function rotinasHTML() {
-  return (S.cfg.rotinas || []).map((r) => `<div class="rot" data-rot="${r.id}">
-    <div class="er"><input data-rotname value="${esc(r.name || '')}" placeholder="Nome da rotina" aria-label="Nome da rotina"><button class="ib sm" data-rotdel aria-label="Apagar rotina">×</button></div>
-    <div class="chips wdc">${WD1.map((l, i) => `<button data-rotday="${i}" aria-pressed="${(r.days || []).includes(i)}" aria-label="${WDN[i]}">${l}</button>`).join('')}</div>
-    ${(r.items || []).map((ri) => `<div class="er ri" data-ri="${ri.id}"><button class="sym" data-ricat aria-label="Trocar símbolo">${svg(catOf(ri.cat).shape, catOf(ri.cat).color, false, 18)}</button><input data-ritext value="${esc(ri.text || '')}" placeholder="Tarefa" aria-label="Tarefa"><button class="ib sm" data-ridel aria-label="Tirar">×</button></div>`).join('')}
-    <button class="lk" data-riadd>+ tarefa</button></div>`).join('');
+  return (S.cfg.rotinas || []).filter((r) => r.v === 2).map((r) => {
+    const ls = r.ls || 'check';
+    return `<div class="rot" data-rot="${r.id}">
+    <div class="er"><input data-rotname value="${esc(r.name || '')}" placeholder="Nome (ex.: RG)" aria-label="Nome da rotina"><button class="ib sm" data-rotdel aria-label="Apagar rotina">×</button></div>
+    <button class="whenb" data-rotwhen><span>Quando acontece</span><b>${esc(whenSummary(r))}</b></button>
+    <p class="lab">Mesma lista</p>${seg('rotgrp', r.group || 'dia', [['dia', 'Cada dia tem a sua'], ['semana', 'Dias da mesma semana'], ['mes', 'Dias do mesmo mês'], ...PLISTS().map((L) => ['pper:' + L.id, 'Dias do mesmo período (' + esc(L.name || 'Períodos') + ')'])])}
+    <p class="lab">Ao lado de cada item</p>${seg('rotshow', r.show || 'nada', [['nada', 'Só as tarefas'], ['dia', 'Dia da semana'], ['data', 'Data']])}
+    ${(r.show || 'nada') !== 'nada' ? `<p class="muted">Escolha em cada item o dia da semana em que ele precisa ser feito.${(r.group || 'dia') === 'dia' ? ' Sem escolha, vale o próprio dia.' : ''}</p>` : ''}
+    <p class="lab">Itens, na ordem</p>${seg('rotls', ls, [['check', 'Caixinha'], ['simbolos', 'Símbolos'], ['numeros', 'Números'], ['bullets', 'Marcadores']])}
+    ${(r.items || []).map((ri, j) => `<div class="er ri" data-ri="${ri.id}">${ls === 'simbolos' ? `<button class="sym" data-ricat aria-label="Trocar símbolo">${svg(catOf(ri.cat).shape, catOf(ri.cat).color, false, 18)}</button>` : `<span class="sym rin" aria-hidden="true">${ls === 'numeros' ? `<span class="num">${j + 1}.</span>` : ls === 'bullets' ? BULLET : CHECK(false)}</span>`}<input data-ritext value="${esc(ri.text || '')}" placeholder="Item" aria-label="Item">${(r.show || 'nada') !== 'nada' ? `<select class="riwd" data-riwd aria-label="Dia em que precisa ser feito"><option value="">${(r.group || 'dia') === 'dia' ? 'o dia' : '—'}</option>${rtWds(r).map((j2) => `<option value="${j2}"${String(ri.wd ?? '') === String(j2) ? ' selected' : ''}>${DIAS3[j2]}</option>`).join('')}</select>` : ''}${j ? '<button class="ib sm" data-riup aria-label="Subir">↑</button>' : ''}<button class="ib sm" data-ridel aria-label="Tirar">×</button></div>`).join('')}
+    <button class="lk" data-riadd>+ item</button></div>`;
+  }).join('');
 }
 function modelosHTML() {
   const ms = S.cfg.modelos || [];
@@ -3103,18 +3306,74 @@ function modelosHTML() {
   return ms.map((m, i) => `<div class="md" data-md="${m.id}"><div class="mdt"><input class="mdname" data-mdname value="${esc(m.name || '')}" placeholder="Nome do modelo" aria-label="Nome do modelo"><span class="tag">${KN[m.kind] || ''}</span><span class="muted">${esc(tplSummary(m))}</span></div>
     <div class="chips"><a class="btn" href="#modelo/${m.id}">Editar grades</a><button data-mdrules>Quando usar</button>${i ? '<button data-mdup aria-label="Subir">↑</button>' : ''}<button class="danger" data-mddel>Apagar</button></div></div>`).join('');
 }
-function mdSheet(m) {
-  const cs = condsOf(m);
-  const MODES = { dia: [['semana', 'Dias da semana'], ['diames', 'Dia do mês'], ['nesimo', 'Ex.: 1ª segunda do mês'], ['primeira', 'Primeira semana do mês'], ['ultima', 'Última semana do mês'], ['meses', 'Meses do ano']],
-    semana: [['primeira', 'Primeira semana do mês'], ['ultima', 'Última semana do mês'], ['diames', 'Semana que tem o dia…'], ['nesimo', 'Semana da 1ª segunda…'], ['meses', 'Meses do ano']],
-    mes: [['meses', 'Meses do ano']], ano: [], folha: [] };
-  const condUI = (w, i) => `<div class="cond" data-ci="${i}">
+const WHEN_DIA = [['semana', 'Dias da semana'], ['diames', 'Dia do mês'], ['nesimo', 'Ex.: 1ª segunda do mês'], ['apos', 'Ex.: 2ª terça depois de…'], ['primeira', 'Primeira semana do mês'], ['ultima', 'Última semana do mês'], ['meses', 'Meses do ano']];
+const NTH5 = [[1, '1ª'], [2, '2ª'], [3, '3ª'], [4, '4ª'], [-1, 'Última']];
+const wdChips = (attr, i, cur) => `<div class="chips wdc">${WD1.map((l, j) => `<button data-${attr}="${i}|${j}" aria-pressed="${+cur === j}" aria-label="${WDN[j]}">${l}</button>`).join('')}</div>`;
+/** Uma condição de "quando" (modelos, recorrentes, rotinas). */
+function whenCondUI(w, i, modes) {
+  const ref = w.ref || 'nesimo';
+  return `<div class="cond" data-ci="${i}">
     ${i ? `<div class="row">${seg('cj', `${i}|${w.join || 'e'}`, [[`${i}|e`, 'e também'], [`${i}|ou`, 'ou então']])}<button class="ib sm" data-cdel2 aria-label="Tirar condição">×</button></div>` : ''}
-    ${seg('mdm', `${i}|${w.mode}`, MODES[m.kind].map(([v, l]) => [`${i}|${v}`, l]))}
+    ${seg('mdm', `${i}|${w.mode}`, modes.map(([v, l]) => [`${i}|${v}`, l]))}
     ${w.mode === 'semana' ? `<div class="chips wdc">${WD1.map((l, j) => `<button data-mdwd="${i}|${j}" aria-pressed="${(w.wd || []).includes(j)}" aria-label="${WDN[j]}">${l}</button>`).join('')}</div>` : ''}
     ${w.mode === 'diames' ? `<div class="chips doms">${[...Array(31)].map((_, j) => `<button data-mddom="${i}|${j + 1}" aria-pressed="${(w.dom || []).map(Number).includes(j + 1)}">${j + 1}</button>`).join('')}<button data-mddom="${i}|-1" aria-pressed="${(w.dom || []).map(Number).includes(-1)}">último</button></div>` : ''}
-    ${w.mode === 'nesimo' ? `${seg('mdn', `${i}|${w.n ?? 1}`, [[1, '1ª'], [2, '2ª'], [3, '3ª'], [4, '4ª'], [-1, 'Última']].map(([v, l]) => [`${i}|${v}`, l]))}<div class="chips wdc">${WD1.map((l, j) => `<button data-mdnwd="${i}|${j}" aria-pressed="${(w.nwd ?? 1) === j}" aria-label="${WDN[j]}">${l}</button>`).join('')}</div>` : ''}
-    ${w.mode ? `<p class="lab">${w.mode === 'meses' ? 'Meses' : 'Só nestes meses (opcional)'}</p><div class="chips mons">${MES3.map((l, j) => `<button data-mdmo="${i}|${j}" aria-pressed="${(w.months || []).includes(j)}">${l}</button>`).join('')}</div>` : ''}</div>`;
+    ${w.mode === 'nesimo' ? `${seg('mdn', `${i}|${w.n ?? 1}`, NTH5.map(([v, l]) => [`${i}|${v}`, l]))}${wdChips('mdnwd', i, w.nwd ?? 1)}` : ''}
+    ${w.mode === 'apos' ? `<p class="lab">Qual</p>${seg('man', `${i}|${w.an ?? 1}`, NTH5.map(([v, l]) => [`${i}|${v}`, v === -1 ? 'Última do mês' : l]))}${wdChips('mawd', i, w.awd ?? 2)}
+      <p class="lab">Depois de</p>${seg('mref', `${i}|${ref}`, [[`${i}|nesimo`, 'Ex.: 1ª segunda do mês'], [`${i}|diames`, 'Um dia do mês'], [`${i}|data`, 'Uma data']])}
+      ${ref === 'nesimo' ? `${seg('mrn', `${i}|${w.rn ?? 1}`, NTH5.map(([v, l]) => [`${i}|${v}`, l]))}${wdChips('mrwd', i, w.rwd ?? 1)}` : ''}
+      ${ref === 'diames' ? `<div class="chips doms">${[...Array(31)].map((_, j) => `<button data-mrdom="${i}|${j + 1}" aria-pressed="${+(w.rdom ?? 1) === j + 1}">${j + 1}</button>`).join('')}<button data-mrdom="${i}|-1" aria-pressed="${+w.rdom === -1}">último</button></div>` : ''}
+      ${ref === 'data' ? `<label class="f">Data<input type="date" data-mrdate="${i}" value="${esc(w.rdate || '')}"></label>` : ''}
+      <p class="muted">${esc(cap(aposSummary(w)))}.</p>` : ''}
+    ${w.mode && w.mode !== 'manual' ? `<p class="lab">${w.mode === 'meses' ? 'Meses' : 'Só nestes meses (opcional)'}</p><div class="chips mons">${MES3.map((l, j) => `<button data-mdmo="${i}|${j}" aria-pressed="${(w.months || []).includes(j)}">${l}</button>`).join('')}</div>` : ''}</div>`;
+}
+function whenClick(cs, b, modes) {
+  const d = b.dataset, two = (v) => { const [i, x] = String(v).split('|'); return [cs[+i] || {}, x]; };
+  const tog = (a, v) => { const i = a.indexOf(v); i >= 0 ? a.splice(i, 1) : a.push(v); a.sort((x, y) => x - y); };
+  if (d.mdm) { const [w, x] = two(d.mdm); w.mode = x; }
+  else if (d.cj) { const [w, x] = two(d.cj); w.join = x; }
+  else if (d.mdwd) { const [w, x] = two(d.mdwd); tog((w.wd ||= []), +x); }
+  else if (d.mddom) { const [w, x] = two(d.mddom); tog((w.dom ||= []), +x); }
+  else if (d.mdn) { const [w, x] = two(d.mdn); w.n = +x; }
+  else if (d.mdnwd) { const [w, x] = two(d.mdnwd); w.nwd = +x; }
+  else if (d.mdmo) { const [w, x] = two(d.mdmo); tog((w.months ||= []), +x); }
+  else if (d.man) { const [w, x] = two(d.man); w.an = +x; }
+  else if (d.mawd) { const [w, x] = two(d.mawd); w.awd = +x; }
+  else if (d.mref) { const [w, x] = two(d.mref); w.ref = x; }
+  else if (d.mrn) { const [w, x] = two(d.mrn); w.rn = +x; }
+  else if (d.mrwd) { const [w, x] = two(d.mrwd); w.rwd = +x; }
+  else if (d.mrdom) { const [w, x] = two(d.mrdom); w.rdom = +x; }
+  else if ('cadd2' in d) cs.push({ join: 'e', mode: modes[0][0] });
+  else if ('cdel2' in d) cs.splice(+b.closest('[data-ci]').dataset.ci, 1);
+  else return false;
+  return true;
+}
+function whenInput(cs, el) {
+  if (el.matches('[data-mrdate]') && (isDate(el.value) || !el.value)) { const w = cs[+el.dataset.mrdate]; if (w) { w.rdate = el.value; return true; } }
+  return false;
+}
+/** Folha "quando acontece" de uma tarefa recorrente ou de uma rotina. */
+function whenSheet(o, title, after) {
+  const cs = whenOf(o);
+  const draw = () => {
+    const nx = nextOccs(o, today(), 5);
+    return `<div class="shh"><h3>${esc(title)}</h3><button class="lk" data-close>pronto</button></div>
+      ${cs.map((w, i) => whenCondUI(w, i, WHEN_DIA)).join('')}<button class="lk" data-cadd2>+ condição (e / ou)</button>
+      <p class="muted">${esc(whenSummary(o))}.</p>
+      <p class="lab">Próximas</p><p>${nx.length ? nx.map((k) => { const d = parse(k); return `${DIAS3[d.getDay()]} ${d.getDate()}/${pad(d.getMonth() + 1)}${d.getFullYear() !== new Date().getFullYear() ? '/' + d.getFullYear() : ''}`; }).join(' · ') : '<span class="muted">nenhuma nos próximos dois anos</span>'}</p>`;
+  };
+  openSheet(draw, {
+    click(e, redraw) { const b = e.target.closest('button'); if (b && whenClick(cs, b, WHEN_DIA)) { saveCfg(); redraw(); } },
+    input(e) { if (whenInput(cs, e.target)) cfgSoon(); },
+    change(e, redraw) { if (whenInput(cs, e.target)) { saveCfg(); redraw(); } },
+    close() { saveCfg(); after?.(); },
+  });
+}
+function mdSheet(m) {
+  const cs = condsOf(m);
+  const MODES = { dia: WHEN_DIA,
+    semana: [['primeira', 'Primeira semana do mês'], ['ultima', 'Última semana do mês'], ['diames', 'Semana que tem o dia…'], ['nesimo', 'Semana da 1ª segunda…'], ['meses', 'Meses do ano']],
+    mes: [['meses', 'Meses do ano']], ano: [], folha: [] };
+  const condUI = (w, i) => whenCondUI(w, i, MODES[m.kind]);
   const auto = cs.length && cs[0].mode !== 'manual';
   const draw = () => `<div class="shh"><h3>Modelo</h3><button class="lk" data-close>pronto</button></div>
     <label class="f">Nome<input data-mdn value="${esc(m.name || '')}" placeholder="ex.: Fim de semana"></label>
@@ -3128,23 +3387,14 @@ function mdSheet(m) {
     click(e, redraw) {
       const b = e.target.closest('button'); if (!b) return;
       const d = b.dataset;
-      const two = (v) => { const [i, x] = String(v).split('|'); return [cs[+i], x]; };
       if (d.mdk) { m.kind = d.mdk; cs.splice(0, cs.length, { mode: 'manual' }); }
       else if (d.mdauto) { if (d.mdauto === '1') cs.splice(0, cs.length, { mode: MODES[m.kind][0][0], wd: [] }); else cs.splice(0, cs.length, { mode: 'manual' }); }
-      else if (d.mdm) { const [w, x] = two(d.mdm); w.mode = x; }
-      else if (d.cj) { const [w, x] = two(d.cj); w.join = x; }
-      else if (d.mdwd) { const [w, x] = two(d.mdwd); tog((w.wd ||= []), +x); }
-      else if (d.mddom) { const [w, x] = two(d.mddom); tog((w.dom ||= []), +x); }
-      else if (d.mdn) { const [w, x] = two(d.mdn); w.n = +x; }
-      else if (d.mdnwd) { const [w, x] = two(d.mdnwd); w.nwd = +x; }
-      else if (d.mdmo) { const [w, x] = two(d.mdmo); tog((w.months ||= []), +x); }
-      else if ('cadd2' in d) cs.push({ join: 'e', mode: MODES[m.kind][0][0] });
-      else if ('cdel2' in d) cs.splice(+b.closest('[data-ci]').dataset.ci, 1);
+      else if (whenClick(cs, b, MODES[m.kind])) {}
       else if (d.mdj) m.junta = d.mdj === '1';
       else return;
       saveCfg(); redraw();
     },
-    input(e) { if ('mdn' in e.target.dataset) { m.name = e.target.value; cfgSoon(); } },
+    input(e) { if (e.target.matches('input[data-mdn]')) { m.name = e.target.value; cfgSoon(); } else if (whenInput(cs, e.target)) cfgSoon(); },
     close() { saveCfg(); render(); },
   });
 }
@@ -3299,17 +3549,33 @@ async function settingsClick(b, d) {
     else return;
     saveCfg(); render(); return;
   }
-  const rot = b.closest('[data-rot]'), R2 = rot && S.cfg.rotinas.find((x) => x.id === rot.dataset.rot);
-  if ('rotnew' in d) { (S.cfg.rotinas ||= []).push({ id: uid(), name: '', days: [1, 2, 3, 4, 5], items: [{ id: uid(), text: '', cat: S.cfg.cats[0]?.id }] }); saveCfg(); render(); return; }
+  const recEl = b.closest('[data-rec]'), RC = recEl && (S.cfg.recorrentes || []).find((x) => x.id === recEl.dataset.rec);
+  if ('recnew' in d) { (S.cfg.recorrentes ||= []).push({ id: uid(), text: '', cat: S.cfg.cats[0]?.id, when: { conds: [{ mode: 'semana', wd: [parse(today()).getDay()] }] } }); saveCfg(); render(); setTimeout(() => view.querySelector('[data-rec]:last-of-type [data-rectext]')?.focus(), 30); return; }
+  if (RC) {
+    if ('recwhen' in d) return whenSheet(RC, 'Repete', () => recurSoon(50));
+    if ('recdel' in d) {
+      if (!confirm('Apagar esta tarefa recorrente? As que já entraram ficam; a próxima, se ainda não foi feita, sai.')) return;
+      const f2 = findItem(RC.inst); if (f2 && !f2.it.done && RC.next >= today()) { f2.t.items.splice(f2.t.items.indexOf(f2.it), 1); savePage(f2.p); if (f2.it.nid) NT.queueArchive(f2.it.nid); }
+      S.cfg.recorrentes = S.cfg.recorrentes.filter((x) => x !== RC);
+    } else if ('reccat' in d) { const cs = S.cfg.cats, k = cs.findIndex((x) => x.id === RC.cat); RC.cat = cs[(k + 1) % cs.length].id; const f2 = findItem(RC.inst); if (f2 && !f2.it.done) { f2.it.cat = RC.cat; savePage(f2.p); NT.queueItem(f2.p.id, f2.t.id, f2.it.id); } }
+    else return;
+    saveCfg(); render(); return;
+  }
+  const rot = b.closest('[data-rot]'), R2 = rot && rotOf(rot.dataset.rot);
+  if ('rotnew' in d) { (S.cfg.rotinas ||= []).push({ id: uid(), v: 2, name: '', ls: 'check', group: 'dia', when: { conds: [{ mode: 'semana', wd: [parse(today()).getDay()] }] }, items: [{ id: uid(), text: '', cat: S.cfg.cats[0]?.id }] }); saveCfg(); render(); setTimeout(() => view.querySelector('[data-rot]:last-of-type [data-rotname]')?.focus(), 30); return; }
   if (R2) {
     const ri = b.closest('[data-ri]'), I = ri && R2.items.find((x) => x.id === ri.dataset.ri);
-    if ('rotdel' in d) { if (!confirm('Apagar esta rotina? As tarefas que já entraram nos dias ficam.')) return; S.cfg.rotinas = S.cfg.rotinas.filter((x) => x !== R2); }
-    else if (d.rotday) { const a = (R2.days ||= []), v = +d.rotday, i = a.indexOf(v); i >= 0 ? a.splice(i, 1) : a.push(v); }
+    if ('rotwhen' in d) return whenSheet(R2, 'Quando acontece', () => { syncRoutine(R2); render(); });
+    if ('rotdel' in d) { if (!confirm('Apagar esta rotina? As listas que já apareceram nos dias ficam.')) return; S.cfg.rotinas = S.cfg.rotinas.filter((x) => x !== R2); saveCfg(); render(); return; }
+    else if (d.rotgrp) R2.group = d.rotgrp;
+    else if (d.rotls) R2.ls = d.rotls;
+    else if (d.rotshow) R2.show = d.rotshow;
     else if ('riadd' in d) R2.items.push({ id: uid(), text: '', cat: R2.items.at(-1)?.cat || S.cfg.cats[0]?.id });
     else if ('ridel' in d && I) R2.items = R2.items.filter((x) => x !== I);
+    else if ('riup' in d && I) { const a = R2.items, i = a.indexOf(I); if (i > 0) [a[i - 1], a[i]] = [a[i], a[i - 1]]; }
     else if ('ricat' in d && I) { const cs = S.cfg.cats, k = cs.findIndex((x) => x.id === I.cat); I.cat = cs[(k + 1) % cs.length].id; }
     else return;
-    saveCfg(); render(); if (d.riadd != null) setTimeout(() => view.querySelector(`[data-rot="${R2.id}"] .ri:last-of-type input`)?.focus(), 30); return;
+    saveCfg(); syncRoutine(R2); render(); if (d.riadd != null) setTimeout(() => view.querySelector(`[data-rot="${R2.id}"] .ri:last-of-type input`)?.focus(), 30); return;
   }
   const md = b.closest('[data-md]'), M = md && S.cfg.modelos.find((x) => x.id === md.dataset.md);
   if ('mdnew' in d) { const m = { id: uid(), name: 'Novo modelo', kind: 'dia', tiles: freshTiles(tplFor('dia', today()), false), when: { conds: [{ mode: 'semana', wd: [0, 6] }] } }; (S.cfg.modelos ||= []).push(m); saveCfg(); render(); mdSheet(m); return; }
@@ -3402,12 +3668,18 @@ view.addEventListener('input', (e) => {
       else if ('pie' in d && isDate(el.value)) PI.end = el.value;
       cfgSoon(); return;
     }
+    const recEl = el.closest('[data-rec]');
+    if (recEl && 'rectext' in d) {
+      const RC = S.cfg.recorrentes.find((x) => x.id === recEl.dataset.rec); RC.text = el.value;
+      const f2 = findItem(RC.inst); if (f2 && !f2.it.done) { f2.it.text = el.value; clearTimeout(TMR.get(RC.id)); TMR.set(RC.id, setTimeout(() => { savePage(f2.p); NT.queueItem(f2.p.id, f2.t.id, f2.it.id); }, 800)); }
+      cfgSoon(); recurSoon(1500); return;
+    }
     const rot = el.closest('[data-rot]');
     if (rot) {
-      const R2 = S.cfg.rotinas.find((x) => x.id === rot.dataset.rot);
+      const R2 = rotOf(rot.dataset.rot);
       if ('rotname' in d) R2.name = el.value;
       else if ('ritext' in d) { const I = R2.items.find((x) => x.id === el.closest('[data-ri]').dataset.ri); I.text = el.value; }
-      cfgSoon(); return;
+      cfgSoon(); clearTimeout(TMR.get(R2.id)); TMR.set(R2.id, setTimeout(() => syncRoutine(R2), 800)); return;
     }
     const pr = el.closest('[data-pr]');
     if (pr) {
@@ -3452,6 +3724,7 @@ view.addEventListener('change', async (e) => {
   }
   if ('baradd' in d && el.value) { S.cfg.bar = [...barList(), { k: el.value, v: ['casa', 'ajustes'].includes(el.value) ? 'icone' : 'texto' }]; saveCfg(); render(); return; }
   if ('home' in d) { S.cfg.home = el.value; saveCfg(); toast('Página inicial salva'); return; }
+  if ('riwd' in d) { const R2 = rotOf(el.closest('[data-rot]').dataset.rot), I = R2?.items.find((x) => x.id === el.closest('[data-ri]').dataset.ri); if (I) { I.wd = el.value === '' ? null : +el.value; saveCfg(); syncRoutine(R2); } return; }
   if ('prconn' in d || 'prcol' in d) {
     const x = S.cfg.props.find((y) => y.id === el.closest('[data-pr]').dataset.pr);
     if ('prconn' in d) { x.rconn = el.value; x.rcol = ''; } else x.rcol = el.value;
@@ -3479,7 +3752,7 @@ view.addEventListener('keydown', (e) => {
     e.preventDefault();
     const text = el.value.trim(); if (!text) return;
     const lt = findTile(cur, el.closest('[data-tile]').dataset.tile), L = tgt(cur, lt);
-    addItem(L.p, L.t, text, L.t.addCat || S.cfg.cats[0]?.id, lt.flt);
+    addItem(L.p, L.t, text, L.t.addCat || S.cfg.cats[0]?.id, lt.rday && lt.rday !== 'todas' && !lt.flt?.due ? { ...(lt.flt || {}), due: 'pagina' } : lt.flt);
     refreshTile(lt.id);
     view.querySelector(`[data-tile="${lt.id}"] .addin`)?.focus();
   } else if (el.matches('[data-waddin]')) {
@@ -3641,10 +3914,13 @@ NT.onNotion(() => { const m = $('#nmsg'); if (m) m.textContent = (NT.N.pending ?
 
 // dia virou enquanto o app estava aberto
 let lastDay = today();
-document.addEventListener('visibilitychange', () => { if (!document.hidden && today() !== lastDay) { lastDay = today(); render(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && today() !== lastDay) { lastDay = today(); recurSoon(0); render(); } });
+setInterval(() => { if (today() !== lastDay) { lastDay = today(); recurSoon(0); render(); } }, 60000);
 
 render();
 document.body.classList.remove('snap');
+setTimeout(() => { try { migrateRot(); } catch (e) { console.warn(e); } recurSoon(0); }, 400);
+on('change', (k) => { if (k === 'cfg' || k === 'all') recurSoon(2000); });
 // Sincronização e o resto só depois que a tela já apareceu.
 requestAnimationFrame(() => setTimeout(() => { initSync(); NT.kick(3000); }, 30));
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});

@@ -922,3 +922,10 @@ details.erm[open] > summary::before { transform: rotate(90deg); }
 .crule .sws { margin: 6px 0 8px; }
 .it.crul .tx, .it.crul .tx .due, .it.crul .tx .pv { color: var(--cr); }
 .it.crul.crs .sym { color: var(--cr); }
+/* recorrentes e rotinas */
+.whenb { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; width: 100%; text-align: left; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 6px 0; background: var(--paper); color: var(--ink); }
+.whenb span { color: var(--muted); font-size: 13.5px; }
+.whenb b { font-weight: 500; flex: 1 1 60%; }
+.whenb small { color: var(--muted); font-size: 13px; }
+.rot .rin { display: grid; place-items: center; width: 30px; color: var(--muted); }
+.rot .ri .riwd { flex: none; width: auto; min-width: 62px; padding: 6px 8px; }

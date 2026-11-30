@@ -96,3 +96,13 @@ Veja `NOTION.md` (conector na Cloudflare, vários bancos, regras, templates, fó
 - **Listas › Filtro e ordem:** depois de escolher uma data, dá para mostrar o que **não** é aquilo (ex.: tudo que não é da semana da página). Em "Mais condições" você junta quantas quiser com **e** / **ou**, e cada uma pode ser invertida com **não**. Os campos são data, concluída em, criada em, estado, símbolo, texto e as propriedades. As datas podem ser: dia, semana, mês, ano ou período da página; um dia da semana da página; antes ou depois do dia da página; hoje; esta semana; uma data fixa ou um intervalo.
 - **Calendários (mês, semana, agenda do dia, período):** têm o mesmo filtro por condições, que vale também no resumo que abre ao tocar num dia.
 - **Cores por condição (listas e calendários):** pinta o texto, ou o texto e o símbolo, quando a condição é cumprida. Ex.: em cinza o que tem data e não é do período da página. Se mais de uma regra servir, vale a de cima.
+
+## Tarefas recorrentes e rotinas
+
+- **Tarefas recorrentes** (Ajustes › Tarefas recorrentes): uma tarefa que se repete. Só existe a próxima, que entra no dia dela; quando esse dia passa, entra a seguinte. Ela vai para a primeira lista do dia, ou para a lista marcada no ⋯ da grade. Se essa lista manda sozinha para o Notion, a recorrente vai junto.
+- **Rotinas** (Ajustes › Rotinas): uma lista com nome e itens em ordem, com caixinhas, símbolos, números ou marcadores.
+  - Aparece como grade nos dias em que acontece.
+  - Em "Mesma lista", os dias do mesmo grupo (semana, mês ou período) dividem a mesma lista; no grupo seguinte começa uma lista nova.
+  - Cada item pode ter o dia da semana em que precisa ser feito, mostrado ao lado como dia da semana ou como data, ou nada.
+- **Grade "Rotina"** (tipo, no ⋯): escolha a rotina e, em cada grade, se mostra todas as tarefas, só as do dia, ou as do dia e as sem dia.
+- **Quando acontece:** além de dias da semana, dia do mês e "1ª segunda do mês", há "a nª [dia] depois de…". O "depois de" pode ser a nª [dia] do mês, um dia do mês ou uma data. Vale também para os modelos.
