@@ -676,7 +676,8 @@ body.fitpage #view > .ph { flex: none; }
 /* conteúdo encolhe para caber / rolar para o lado */
 .tile.scalefit .tb { overflow: hidden !important; }
 .tbi { transform-origin: top left; }
-.tile.wfit .tbi { width: max-content; min-width: 100%; }
+.tile.scalefit .tbi { width: 100%; }
+.tile.wfit .tbi { width: max-content !important; min-width: 100%; }
 .tile.xscroll .tb { overflow-x: auto; }
 .tile.xscroll .tb > * { min-width: max-content; }
 
@@ -808,3 +809,39 @@ body.fitpage #view > .ph { flex: none; }
 .gdiag .ok { color: var(--ink); }
 .gdiag .bad { color: var(--red); }
 .gred { display: block; padding: 8px 10px; background: var(--paper); border-radius: 8px; font-size: 13px; word-break: break-all; user-select: all; }
+
+.apbox { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 4px; }
+
+/* computador: mais colunas, mesma arrumação (as grades ficam lado a lado) */
+@media (min-width: 1100px) {
+  #view { max-width: 1440px; }
+  .grid.cols { display: flex; align-items: flex-start; gap: var(--gap); }
+  .grid.cols > .dcol { flex: 1 1 0; min-width: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--gap); grid-auto-flow: row dense; align-items: start; }
+}
+/* celular deitado: cabeçalho e barra mais baixos; grades em colunas cabendo na tela */
+body.land #view { padding-top: calc(6px + env(safe-area-inset-top)); padding-bottom: calc(52px + env(safe-area-inset-bottom)); max-width: none; }
+body.land .ph { margin: 0 0 8px; align-items: center; }
+body.land .ph h1 { font-size: 24px; line-height: 1.1; margin: 0; }
+body.land .ph .kick, body.land .ph .sub { font-size: 12px; margin: 0; }
+body.land #bar a { padding-top: 8px; padding-bottom: 8px; }
+.grid.landm { grid-template-columns: repeat(var(--lc), minmax(0, 1fr)); }
+.grid.landm > .tile { grid-column: auto / span 1 !important; }
+.grid.land { display: flex; align-items: flex-start; gap: var(--gap); }
+.grid.land > .lcol { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: var(--gap); max-height: var(--lh); }
+.grid.land .tile { height: auto !important; flex: 0 1 var(--nh); min-height: min(var(--nh), 64px); display: flex; flex-direction: column; overflow: hidden; }
+.grid.land .tile > .tb { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.lfit { transform-origin: top left; }
+
+/* arrumação própria por modo */
+.grid.g12 { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+.grid.autopack .tgrip, .grid.autopack .rz { display: none; }
+.modebox { border: 1px solid var(--line); border-radius: 12px; padding: 4px 12px 8px; margin-bottom: 10px; background: var(--paper); }
+.fitmode { margin: 10px 0 0; font-size: 13.5px; color: var(--muted); }
+.tile.hcenter textarea.ta { text-align: center; }
+.grid.land .tile.ty-texto, .grid.land .tile.ty-nota { min-height: min(var(--nh), 104px); }
+
+/* hábitos do mês por semana */
+.hcs.hdow { margin: 2px 0 0; }
+.hcs.hdow span { text-align: center; font-size: 10px; color: var(--muted); }
+.hcs.bywk { row-gap: 4px; }
+.hblank { display: block; }

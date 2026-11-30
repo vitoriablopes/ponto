@@ -262,17 +262,22 @@ function tplFor(kn, key) {
   return pick.tiles;
 }
 function getPage(kind, key) {
-  if (kind === 't') { ensureBase(key); return { id: 'tpl', kind: 't', key, tiles: S.cfg.tpl[key] || (S.cfg.tpl[key] = []) }; }
+  if (kind === 't') { ensureBase(key); return { id: 'tpl', kind: 't', key, tiles: S.cfg.tpl[key] || (S.cfg.tpl[key] = []), lay: ((S.cfg.tplLay ||= {})[key] ||= {}) }; }
   if (kind === 'r') {
     const [lid, pid] = key.split(':'), L = plist(lid);
     if (!L || !pid) return { id: 'r-vazio', kind: 'r', key, tiles: [], virtual: true };
     const p0 = S.pages['r-' + pid];
     return p0 && !p0.del ? p0 : { id: 'r-' + pid, kind: 'r', key, tiles: clone(L.tpl || periodTiles()).map((t) => ({ ...t, id: t.id + '-' + pid.slice(-4) })), virtual: true };
   }
-  if (kind === 'x') { const m = (S.cfg.modelos || []).find((x) => x.id === key); return { id: 'tplx-' + key, kind: 'x', key, tiles: m ? (m.tiles ||= []) : [] }; }
+  if (kind === 'x') { const m = (S.cfg.modelos || []).find((x) => x.id === key); return { id: 'tplx-' + key, kind: 'x', key, tiles: m ? (m.tiles ||= []) : [], lay: m ? (m.lay ||= {}) : {} }; }
   const id = kind === 'p' ? key : kind + '-' + key;
   let p = S.pages[id];
-  if (!p || p.del) p = { id, kind, key, tiles: clone(pickTpl(TPLK[kind], key)), virtual: true };
+  if (!p || p.del) {
+    p = { id, kind, key, tiles: clone(pickTpl(TPLK[kind], key)), virtual: true };
+    const hit = TPLK[kind] && (S.cfg.modelos || []).find((m) => tplMatch(m, TPLK[kind], key) && !m.junta);
+    const lay = hit ? hit.lay : S.cfg.tplLay?.[TPLK[kind]];
+    if (lay && Object.keys(lay).length) p.lay = clone(lay);
+  }
   if (kind === 'd') applyRoutines(p);
   return p;
 }
@@ -682,27 +687,166 @@ function scaleFit() {
   view.querySelectorAll('.tile.scalefit').forEach((el) => {
     const tb = el.querySelector('.tb'), inner = el.querySelector('.tbi');
     if (!tb || !inner) return;
-    inner.style.transform = ''; inner.style.width = '';
-    const cw = tb.clientWidth, ch = tb.clientHeight, wfit = el.classList.contains('wfit'), hfit = el.classList.contains('ov-encolhe') && el.classList.contains('fixh');
-    let s2 = 1;
-    for (let i = 0; i < 3; i++) {
-      const sw = inner.scrollWidth, sh = inner.scrollHeight;
-      let k = 1;
-      if (wfit && sw > cw) k = Math.min(k, cw / sw);
-      if (hfit && sh * s2 > ch) k = Math.min(k, ch / (sh * s2) * s2);
-      if (k >= 0.999 && i) break;
-      s2 = Math.max(0.3, Math.min(1, k));
-      if (!wfit) inner.style.width = cw / s2 + 'px';
-      inner.style.transform = s2 < 1 ? `scale(${s2})` : '';
-    }
-    const offY = el.classList.contains('fcenter') ? Math.max(0, (ch - inner.scrollHeight * s2) / 2) : 0;
-    const offX = el.classList.contains('hcenter') && wfit ? Math.max(0, (cw - inner.scrollWidth * s2) / 2) : 0;
-    if (offX || offY) inner.style.transform = `translate(${offX}px, ${offY}px)` + (s2 < 1 ? ` scale(${s2})` : '');
+    const wfit = el.classList.contains('wfit'), hfit = el.classList.contains('ov-encolhe') && el.classList.contains('fixh');
+    fitContent(tb, inner, { w: wfit, h: hfit, cx: el.classList.contains('hcenter'), cy: el.classList.contains('fcenter') });
   });
 }
+const ZOOM_OK = typeof CSS !== 'undefined' && CSS.supports?.('zoom', '0.5');
+/**
+ * Diminui o conteúdo até caber, sem perder qualidade: usa zoom (o texto é redesenhado no tamanho
+ * menor, nítido, e se reorganiza na largura que sobra) e procura o maior tamanho que cabe.
+ * Abaixo de um mínimo legível, para de diminuir e deixa rolar, para nada ficar escondido.
+ */
+function fitContent(tb, inner, { w = false, h = true, cx = false, cy = false, min = 0.35 } = {}) {
+  inner.style.zoom = ''; inner.style.transform = ''; inner.style.width = ''; inner.style.margin = '';
+  tb.style.overflow = '';
+  const cw = tb.clientWidth, ch = tb.clientHeight;
+  const fits = () => (!h || inner.getBoundingClientRect().height <= ch - 2) && (!w || inner.getBoundingClientRect().width <= cw + 1 && inner.scrollWidth * (+inner.style.zoom || 1) <= cw + 1);
+  let z = 1;
+  if (!fits()) {
+    if (ZOOM_OK) {
+      let lo = min, hi = 1;
+      for (let i = 0; i < 8; i++) { const mid = (lo + hi) / 2; inner.style.zoom = mid; if (fits()) lo = mid; else hi = mid; }
+      z = lo; inner.style.zoom = z;
+    } else { // navegadores sem zoom: escala (menos nítido)
+      const r = inner.getBoundingClientRect();
+      z = Math.max(min, Math.min(1, h ? ch / r.height : 1, w ? cw / r.width : 1));
+      inner.style.width = (w ? 'max-content' : cw / z + 'px'); inner.style.transform = `scale(${z})`; inner.style.transformOrigin = 'top left';
+    }
+    tb.style.overflow = fits() ? 'hidden' : 'auto';
+  }
+  const r = inner.getBoundingClientRect();
+  const offY = cy ? Math.max(0, (ch - r.height) / 2) : 0, offX = cx && w ? Math.max(0, (cw - r.width) / 2) : 0;
+  if (offX || offY) {
+    if (ZOOM_OK) inner.style.margin = `${offY / z}px 0 0 ${offX / z}px`;
+    else inner.style.transform = `translate(${offX}px, ${offY}px) scale(${z})`;
+  }
+  return z;
+}
 new ResizeObserver(() => { clearTimeout(window.__sf); window.__sf = setTimeout(scaleFit, 80); }).observe(view);
+// ---------------- telas largas: computador e celular deitado ----------------
+// O layout é o mesmo do celular em pé; só a arrumação das grades muda:
+// - computador: mais colunas (as grades ficam lado a lado e a página fica mais curta);
+// - celular deitado: as grades são distribuídas em colunas para caber tudo na tela (a ordem pode mudar).
+const LAND = matchMedia('(orientation: landscape) and (max-height: 540px)');
+// ---------------- arrumação própria por modo (retrato, paisagem, computador) ----------------
+// Retrato é a arrumação principal (t.w em sextos, t.h, a ordem de p.tiles).
+// Paisagem e computador são automáticas, a não ser que a página tenha uma arrumação própria:
+// p.lay[modo] = {order: [ids]} e t.lay[modo] = {w (em doze avos), h, fitAlign, fitAlignH, ov}.
+const MODE = () => (LAND.matches ? 'land' : innerWidth >= 1100 ? 'desk' : 'port');
+const MODE_PT = { port: 'celular em pé', land: 'celular deitado', desk: 'computador' };
+const LAY_KEYS = ['w', 'h', 'ov', 'fitAlign', 'fitAlignH'];
+const customLay = (p) => { const m = MODE(); return m !== 'port' && p?.lay?.[m] ? m : null; };
+const eff = (t, p) => { const m = customLay(p); return m ? { ...t, ...(t.lay?.[m] || {}), _cols: 12 } : t; };
+/** Muda tamanho/alinhamento: na arrumação própria do modo, se houver; senão, na principal. */
+function setLay(p, t, k, v) {
+  const m = customLay(p);
+  if (m) ((t.lay ||= {})[m] ||= {})[k] = v; else t[k] = v;
+}
+/** Cria a arrumação própria do modo a partir do que está na tela (a automática). */
+function makeCustom(p) {
+  const m = MODE(), grid = view.querySelector('.grid');
+  if (m === 'port' || !grid) return;
+  const row = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--row')) || 44, gap = parseFloat(getComputedStyle(grid).rowGap) || 10;
+  const gw = grid.getBoundingClientRect().width;
+  const els = [...grid.querySelectorAll('.tile')].map((el) => ({ el, r: el.getBoundingClientRect() }));
+  els.sort((a, b) => Math.round(a.r.top / 20) - Math.round(b.r.top / 20) || a.r.left - b.r.left);
+  for (const { el, r } of els) {
+    const t = findTile(p, el.dataset.tile); if (!t) continue;
+    const w = Math.max(1, Math.min(12, Math.round((r.width + gap) / ((gw + gap) / 12))));
+    const lay = { w };
+    if (m === 'land') lay.h = Math.max(1, Math.round((r.height + gap) / (row + gap)));
+    else if (t.h) lay.h = t.h;
+    ((t.lay ||= {})[m] = lay);
+  }
+  (p.lay ||= {})[m] = { order: els.map((x) => x.el.dataset.tile) };
+}
+function layoutWide() {
+  const grid = view.querySelector('.grid');
+  document.body.classList.toggle('land', LAND.matches);
+  if (!grid || grid.classList.contains('fit') || R.view !== 'page') return;
+  const tiles = [...grid.children].filter((x) => x.classList.contains('tile'));
+  if (grid.classList.contains('custom')) return;
+  if (LAND.matches && tiles.length > 1) packLand(grid, tiles);
+  else if (!LAND.matches && innerWidth >= 1100 && tiles.length > 2) packDesk(grid, tiles);
+}
+/** Computador: a página vira 2 (ou 3) colunas lado a lado, cada uma com a arrumação do celular.
+ *  A ordem de leitura se mantém: a primeira coluna, de cima para baixo, depois a segunda. */
+function packDesk(grid, tiles) {
+  const n = innerWidth >= 1800 ? 3 : 2, gap = parseFloat(getComputedStyle(grid).columnGap) || 14;
+  const cw = (grid.clientWidth - gap * (n - 1)) / n;
+  grid.style.width = cw + 'px';
+  // grades que ficam na mesma linha no celular andam juntas
+  const groups = []; let g = null, sum = 0;
+  for (const t of tiles) {
+    const w = +t.style.getPropertyValue('--w') || 6;
+    if (!g || sum + w > 6) { g = { tiles: [], h: 0 }; groups.push(g); sum = 0; }
+    g.tiles.push(t); sum += w;
+  }
+  for (const x of groups) { const r = x.tiles.map((t) => t.getBoundingClientRect()); x.h = Math.max(...r.map((b) => b.bottom)) - Math.min(...r.map((b) => b.top)) + gap; }
+  grid.style.width = '';
+  if (groups.length < 2) return;
+  // divide em n partes seguidas, deixando as colunas o mais parecidas possível
+  const H = groups.map((x) => x.h), pre = [0]; H.forEach((h, i) => pre.push(pre[i] + h));
+  const tot = (a, b) => pre[b] - pre[a];
+  let best = null;
+  const cuts = (k, from, acc) => {
+    if (k === 1) { const parts = [...acc, [from, H.length]]; const m = Math.max(...parts.map(([a, b]) => tot(a, b))); if (!best || m < best.m) best = { m, parts }; return; }
+    for (let i = from + 1; i <= H.length - k + 1; i++) cuts(k - 1, i, [...acc, [from, i]]);
+  };
+  cuts(Math.min(n, groups.length), 0, []);
+  grid.classList.add('cols');
+  for (const [a, b] of best.parts) {
+    const col = document.createElement('div');
+    col.className = 'dcol';
+    groups.slice(a, b).forEach((x) => col.append(...x.tiles));
+    grid.append(col);
+  }
+}
+function packLand(grid, tiles) {
+  if (scrollY && !editing) scrollTo(0, 0);
+  const barTop = $('#bar')?.getBoundingClientRect().top || innerHeight;
+  const H = Math.max(140, barTop - grid.getBoundingClientRect().top - 8);
+  const measure = (n) => { grid.style.setProperty('--lc', n); grid.classList.add('landm'); const hs = tiles.map((t) => t.getBoundingClientRect().height); grid.classList.remove('landm'); return hs; };
+  let n = innerWidth >= 1000 ? 3 : 2, hs = measure(n);
+  const gap = parseFloat(getComputedStyle(grid).columnGap) || 10;
+  while (n < 4 && innerWidth / (n + 1) >= 240 && hs.reduce((a, b) => a + b + gap, 0) / n > H * 1.1) hs = measure(++n);
+  // distribui: a maior grade vai para a coluna mais vazia
+  const cols = [...Array(n)].map(() => ({ h: 0, ix: [] }));
+  tiles.map((t, i) => i).sort((a, b) => hs[b] - hs[a]).forEach((i) => { const c = cols.reduce((m, x) => (x.h < m.h ? x : m)); c.ix.push(i); c.h += hs[i] + gap; });
+  grid.classList.add('land');
+  grid.style.setProperty('--lh', H + 'px');
+  for (const c of cols) {
+    if (!c.ix.length) continue;
+    const col = document.createElement('div');
+    col.className = 'lcol';
+    c.ix.sort((a, b) => a - b).forEach((i) => { tiles[i].style.setProperty('--nh', Math.ceil(hs[i]) + 'px'); col.append(tiles[i]); });
+    grid.append(col);
+  }
+  // o que ainda não couber na sua grade diminui junto até caber (sem rolar)
+  requestAnimationFrame(() => tiles.forEach((t) => {
+    const tb = t.querySelector(':scope > .tb');
+    if (!tb || tb.scrollHeight <= tb.clientHeight + 2 || t.classList.contains('scalefit') || t.classList.contains('ty-texto') || t.classList.contains('ty-nota')) return; // texto que você escreve não encolhe: rola
+    const inner = document.createElement('div');
+    inner.className = 'lfit';
+    inner.append(...tb.childNodes);
+    tb.append(inner);
+    fitContent(tb, inner, { h: true, min: 0.35 });
+  }));
+}
+let wideW = innerWidth;
+LAND.addEventListener('change', () => render());
+addEventListener('resize', () => {
+  clearTimeout(window.__lw);
+  window.__lw = setTimeout(() => {
+    const typing = /INPUT|TEXTAREA/.test(document.activeElement?.tagName || '');
+    if (typing || SHEET || Math.abs(innerWidth - wideW) < 40) return; // teclado abrindo não conta
+    wideW = innerWidth; render();
+  }, 200);
+});
 function sizeAreas() {
   view.querySelectorAll('textarea.ta').forEach(autosize);
+  layoutWide();
   requestAnimationFrame(scaleFit);
   requestAnimationFrame(() => view.querySelectorAll('.tile.ov-ampliar:not(.zoomed)').forEach((el) => {
     const tb = el.querySelector('.tb');
@@ -768,11 +912,15 @@ function pageHTML(p) {
     <div class="pht">${kick && showT ? `<p class="kick">${kick}</p>` : ''}${h1}${showSub ? `<p class="sub">${sub}</p>` : ''}</div>
     <div class="pha">${nav ? `<button class="ib" data-nav="-1" aria-label="Anterior">${ICON.l}</button><button class="ib" data-nav="1" aria-label="Próximo">${ICON.r}</button>` : ''}
     <button class="ib edit${editing ? ' on' : ''}" data-edit aria-label="${editing ? 'Pronto' : 'Editar'}" title="${editing ? 'Pronto' : 'Editar'}">${editing ? ICON.ok : ICON.pen}</button></div></header>`;
-  const tiles = p.tiles.map((t) => tileHTML(t, p)).join('');
+  const cm = customLay(p);
+  let list = p.tiles;
+  if (cm) { const o = p.lay[cm].order || []; list = [...p.tiles].sort((a, b) => (o.indexOf(a.id) + 1 || 1e4) - (o.indexOf(b.id) + 1 || 1e4)); }
+  const tiles = list.map((t) => tileHTML(eff(t, p), p)).join('');
   const empty = !p.tiles.length ? `<p class="empty">Folha em branco. Toque no lápis para colocar grades.</p>` : '';
-  const fit = fitOf(p) && !editing;
+  const fit = fitOf(p) && !editing && MODE() === 'port';
   document.body.classList.toggle('fitpage', fit);
-  return head + empty + `<div class="grid${fit ? ' fit' : ''}${editing ? ' editing' : ''}">${tiles}</div>` + (editing ? editBar(p) : '');
+  const autoMode = MODE() !== 'port' && !cm;
+  return head + empty + `<div class="grid${fit ? ' fit' : ''}${editing ? ' editing' : ''}${cm ? ' g12 custom' : ''}${autoMode && editing ? ' autopack' : ''}">${tiles}</div>` + (editing ? editBar(p) : '');
 }
 function loginHint() {
   if (!S.configured || S.user || !S.ready || sessionStorage.getItem('ponto:nohint')) return '';
@@ -783,7 +931,10 @@ const fitOf = (p) => (p.kind === 'p' ? !!p.fit : isT(p) ? false : !!S.cfg.fitK?.
 function editBar(p) {
   const ts = p.kind === 'p' ? p.ts || 'm' : S.cfg.ts || 'm';
   const homeKey = p.kind === 'p' ? 'f:' + p.id : TPLK[p.kind];
-  return `<div class="eb">
+  const m = MODE(), cm = customLay(p);
+  const modeBox = m === 'port' ? '' : `<div class="modebox"><p class="lab">Arrumação no ${MODE_PT[m]}</p>${seg('laymode', cm ? 'custom' : 'auto', [['auto', 'Automática'], ['custom', 'Personalizada']])}
+    <p class="muted">${cm ? `Mover e mudar o tamanho das grades agora vale só no ${MODE_PT[m]}. O conteúdo é o mesmo em todos os modos.` : `O app arruma sozinho as grades do celular em pé ${m === 'land' ? 'para caber na tela deitada' : 'em colunas lado a lado'}. Para escolher a ordem e o tamanho só no ${MODE_PT[m]}, toque em Personalizada.`}</p></div>`;
+  return `<div class="eb">${modeBox}
     <p class="lab">Adicionar grades</p>
     <div class="chips"><button data-addt="1">+ 1 grade</button><button data-addt="2x2">+ 4 (2 × 2)</button><button data-addt="2x3">+ 6 (2 × 3)</button><button data-addt="3x2">+ 6 (3 × 2)</button></div>
     ${!isT(p) ? `<p class="lab">Tamanho das grades</p>${seg('pfit', fitOf(p) ? 1 : 0, [[0, 'Rolar a página'], [1, 'Caber na tela']])}
@@ -807,7 +958,7 @@ function tileHTML(lt, lp) {
   const S2 = src(lt), t0 = S2 ? S2.t : lt, p = S2 ? S2.p : lp;
   // a grade ligada usa o conteúdo da original, mas tamanho e título próprios
   const t = S2 ? { ...t0, id: lt.id, w: lt.w, h: lt.h, ov: lt.ov, title: lt.title || t0.title, showTitle: lt.showTitle, tsz: lt.tsz, tf: lt.tf, tb: lt.tb, ti: lt.ti, tc: lt.tc, items: t0.items, link: lt.link, flt: lt.flt, sort: lt.sort, showProps: lt.showProps ?? t0.showProps, doneLast: lt.doneLast, cper: lt.cper || t0.cper, cavg: lt.cavg, chist: lt.chist } : lt;
-  const w = Math.min(6, Math.max(1, Math.round(+t.w || 6))), h = +t.h || 0;
+  const w = Math.min(lt._cols || 6, Math.max(1, Math.round(+t.w || lt._cols || 6))), h = +t.h || 0;
   const title = t.showTitle && t.title ? `<h2 class="tt ts-${t.tsz || 'm'}${t.tf === 'serif' ? ' serif' : ''}" style="${styleOf(t.tb, t.ti, t.tc)}">${esc(t.title)}</h2>` : '';
   let body = '';
   if (t.type === 'lista') body = listHTML(t, p);
@@ -1032,16 +1183,19 @@ function habitsHTML(t, p) {
   }
   const hs = (t.habits || []).map(habOf).filter(Boolean);
   if (!hs.length) return `<p class="muted">Nenhum hábito nesta grade. ${editing ? 'Toque em ⋯ para escolher.' : 'Toque em editar para escolher.'}</p>`;
+  const byWeek = t.period !== 'semana' && t.hweeks;
+  const ws = S.cfg.weekStart || 0, lead = byWeek ? (days[0].getDay() - ws + 7) % 7 : 0;
+  const head = byWeek ? `<div class="hcs wk7 hdow">${[0, 1, 2, 3, 4, 5, 6].map((i) => `<span>${DL[(i + ws) % 7]}</span>`).join('')}</div>` : '';
   const rows = hs.map((h) => {
     const m = S.marks.m[h.id] || {};
     let count = 0;
-    const cells = days.map((d) => {
+    const cells = '<span class="hblank"></span>'.repeat(lead) + days.map((d) => {
       const k = ymd(d), on = !!m[k]; if (on) count++;
       return `<button class="hc${on ? ' on' : ''}${k === td ? ' now' : ''}" data-hab="${h.id}|${k}" aria-label="${esc(h.name)}, ${d.getDate()}/${pad(d.getMonth() + 1)}" aria-pressed="${on}">${svg(h.shape, h.color, on, 26)}<i>${t.period === 'semana' ? DL[d.getDay()] : d.getDate()}</i></button>`;
     }).join('');
     let streak = 0;
     if (t.hstreak !== false) { let x = parse(today()); if (!m[ymd(x)]) x = addDays(x, -1); while (m[ymd(x)] && streak < 999) { streak++; x = addDays(x, -1); } }
-    return `<div class="hab"><div class="hn">${svg(h.shape, h.color, false, 13)}<span>${esc(h.name)}</span>${streak > 1 ? `<em class="strk" title="Dias seguidos">${streak} seguidos</em>` : ''}<small>${count}/${days.length}</small></div><div class="hcs ${t.period === 'semana' ? 'wk7' : 'mo'}">${cells}</div></div>`;
+    return `<div class="hab"><div class="hn">${svg(h.shape, h.color, false, 13)}<span>${esc(h.name)}</span>${streak > 1 ? `<em class="strk" title="Dias seguidos">${streak} seguidos</em>` : ''}<small>${count}/${days.length}</small></div>${byWeek ? head : ''}<div class="hcs ${t.period === 'semana' || byWeek ? 'wk7' : 'mo'}${byWeek ? ' bywk' : ''}">${cells}</div></div>`;
   }).join('');
   return `<div class="ch"><button class="ib sm" data-off="-1" aria-label="Anterior">${ICON.l}</button><span class="chl">${label}</span><button class="ib sm" data-off="1" aria-label="Próximo">${ICON.r}</button></div>${rows}`;
 }
@@ -1449,6 +1603,7 @@ function notionHTML() {
     <p class="muted">${c.schema ? `${Object.keys(c.schema).length} colunas · ${(c.templates || []).length} templates` : 'Colunas ainda não lidas'}</p>
     <div class="row">${seg('cauto', c.auto === false ? 0 : 1, [[1, 'Envio automático'], [0, 'Só quando eu mandar']])}</div>
     <div class="chips"><button data-csend>Enviar…</button><button data-cpull>Trazer…</button><button class="lk" data-cschema>atualizar colunas e templates</button></div>
+    ${autoPullHTML(c)}
     <details class="help"${OPEN_RULES.has(c.id) ? ' open' : ''} data-rulesbox><summary>Regras, templates e fórmulas</summary>
       <p class="muted">Ex.: no Ponto, símbolo Faculdade ↔ no Notion, Área = Faculdade. "Ao enviar" preenche a coluna lá; "ao trazer" escolhe o símbolo, o feito ou uma propriedade sua aqui. Vale a primeira regra que bater. Propriedades suas com o mesmo nome de uma coluna vão e voltam sozinhas.</p>
       <p class="muted">Fórmulas: ao digitar <b>{</b> ou <b>{prop</b> aparece a lista de propriedades do Ponto e das colunas do Notion, como no Notion. O Notion recebe o resultado, no tipo da coluna (data, número, seleção, relação…).</p>
@@ -1643,11 +1798,12 @@ function tileSheet(tid) {
     ${t.type === 'mes' ? `<p class="lab">Em cada dia</p>${seg('calshow', t.calShow || 'simbolos', [['simbolos', 'Símbolos'], ['texto', 'Texto das tarefas'], ['nada', 'Só o número']])}
       <p class="lab">Colorir os dias por</p><select data-calheat aria-label="Colorir dias"><option value="">nada</option><option value="humor"${t.calHeat === 'humor' ? ' selected' : ''}>humor</option>${S.cfg.habits.map((h) => `<option value="${h.id}"${t.calHeat === h.id ? ' selected' : ''}>hábito: ${esc(h.name)}</option>`).join('')}</select>` : ''}
     ${t.type === 'habitos' ? `<div class="row">${seg('hstreak', t.hstreak === false ? 0 : 1, [[1, 'Mostrar sequência'], [0, 'Sem sequência']])}</div>` : ''}
-    ${fitBox(t)}
+    ${fitBox(eff(t, p), p)}
     ${t.type === 'texto' || t.type === 'nota' ? `<p class="lab">Aparência do texto</p><div class="row">${seg('xs', t.xs || 'm', [['p', 'P'], ['m', 'M'], ['g', 'G'], ['gg', 'GG']])}${seg('xa', t.xa || 'esq', [['esq', 'Esquerda'], ['centro', 'Centro'], ['dir', 'Direita']])}</div>
       <div class="row">${seg('xf', t.xf || 'sans', [['sans', 'Normal'], ['serif', '<span class="serif">Serifada</span>']])}${t.type === 'texto' ? seg('xl', t.xl || '', [['', 'Liso'], ['pautado', 'Pautado'], ['pontilhado', 'Pontilhado'], ['quadriculado', 'Quadriculado']]) : ''}</div>` : ''}
     ${['lista', 'texto', 'nota'].includes(t.type) ? `<p class="lab">Texto</p><div class="row"><div class="seg"><button data-fmt="xb" aria-pressed="${!!t.xb}"><b>N</b></button><button data-fmt="xi" aria-pressed="${!!t.xi}"><i>I</i></button></div></div>${swatches('xc', t.xc)}` : ''}
     ${t.type === 'habitos' ? `<p class="lab">Período</p>${seg('per', t.period || 'mes', [['dia', 'Só o dia'], ['semana', 'Semanal'], ['mes', 'Mensal']])}
+      ${(t.period || 'mes') === 'mes' ? `<p class="lab">Dias do mês</p>${seg('hweeks', t.hweeks ? 1 : 0, [[0, 'Seguidos, em linha'], [1, 'Por semana (7 por linha)']])}` : ''}
       <p class="lab">Hábitos nesta grade</p><div class="chips">${S.cfg.habits.map((h) => `<button data-habt="${h.id}" aria-pressed="${(t.habits || []).includes(h.id)}">${svg(h.shape, h.color, (t.habits || []).includes(h.id), 14)} ${esc(h.name)}</button>`).join('')}</div>
       <div class="row"><input class="grow" data-nh placeholder="Novo hábito" aria-label="Novo hábito"><button class="btn" data-newh>Criar</button></div>` : ''}
     ${t.type === 'lista' && NT.ready() ? `<p class="lab">Notion</p><div class="chips"><button data-tsend>Enviar agora o que esta grade mostra</button></div>${seg('sendbtn', t.sendBtn ? 1 : 0, [[0, 'Sem botão na grade'], [1, 'Botão de enviar na grade']])}<p class="muted">Envia só o que passa pelo filtro desta grade, mesmo com o envio automático desligado.</p>` : ''}
@@ -1664,12 +1820,12 @@ function tileSheet(tid) {
         if (t.type === 'habitos') { t.habits ||= S.cfg.habits.map((h) => h.id); t.period ||= 'mes'; }
         if (t.type === 'contador') { t.counters ||= (S.cfg.counters || []).map((c) => c.id); t.cper ||= 'sempre'; }
         if (t.type === 'nota' && t.note == null) t.note = t.text || '';
-      } else if (d.w) t.w = +d.w;
-      else if (d.h) t.h = +d.h;
-      else if (d.ov) t.ov = d.ov;
+      } else if (d.w) setLay(p, t, 'w', +d.w);
+      else if (d.h) setLay(p, t, 'h', +d.h);
+      else if (d.ov) setLay(p, t, 'ov', d.ov);
       else if (d.fitw) t.fitW = d.fitw;
-      else if (d.falign) t.fitAlign = d.falign;
-      else if (d.falignh) t.fitAlignH = d.falignh;
+      else if (d.falign) setLay(p, t, 'fitAlign', d.falign);
+      else if (d.falignh) setLay(p, t, 'fitAlignH', d.falignh);
       else if (d.tsz) t.tsz = d.tsz;
       else if (d.tf) t.tf = d.tf;
       else if (d.ls) t.ls = d.ls;
@@ -1700,6 +1856,7 @@ function tileSheet(tid) {
       else if (d.mpick) t.mpick = d.mpick === '1';
       else if (d.mleg) t.mleg = d.mleg === '1';
       else if (d.compact) t.compact = d.compact;
+      else if (d.hweeks) t.hweeks = d.hweeks === '1';
       else if (d.sendbtn) t.sendBtn = d.sendbtn === '1';
       else if ('tsend' in d) { sendTile(p, t); return; }
       else if (d.calshow) t.calShow = d.calshow;
@@ -1785,19 +1942,22 @@ const WIDGETS = ['habitos', 'humor', 'contador'];
 /** Só estes têm versão reduzida: hábitos "só o dia", humor "só o dia" e contadores. */
 const hasCompact = (t) => (t.type === 'habitos' && t.period === 'dia') || (t.type === 'humor' && t.mper === 'dia') || t.type === 'contador';
 const W_LABEL = { 1: '1/6', 2: '1/3', 3: '1/2', 4: '2/3', 5: '5/6', 6: 'a largura toda' };
-function fitBox(t) {
+const W12 = { 1: '1/12', 2: '1/6', 3: '1/4', 4: '1/3', 6: 'metade', 8: '2/3', 9: '3/4', 10: '5/6', 12: 'a largura toda' };
+function fitBox(t, p) {
+  const cm = customLay(p), m = MODE();
   const fw = t.fitW || 'quebra', ov = t.ov || 'rola', va = t.fitAlign || 'topo', ha = t.fitAlignH || 'esq', h = t.h || 0;
   const row = (l, html) => `<div class="fitrow"><span class="fitl">${l}</span>${html}</div>`;
   const said = [
-    `Ocupa ${W_LABEL[t.w || 6]}${h ? ` e tem altura ${({ 2: 'P', 3: 'M', 5: 'G', 8: 'GG' })[h] || h + ' linhas'}` : ' e cresce para baixo conforme o conteúdo'}.`,
+    `Ocupa ${cm ? W12[t.w || 12] || t.w + '/12' : W_LABEL[t.w || 6]}${h ? ` e tem altura ${({ 2: 'P', 3: 'M', 5: 'G', 8: 'GG' })[h] || h + ' linhas'}` : ' e cresce para baixo conforme o conteúdo'}.`,
     { quebra: 'Na largura, o conteúdo se espalha e se reorganiza para ocupar o espaço.', encolhe: 'Se for largo demais, tudo diminui junto até caber.', rola: 'Se for largo demais, dá para rolar para o lado.' }[fw],
     h ? { cresce: 'Se passar da altura, a grade cresce.', encolhe: 'Se passar da altura, tudo diminui junto até caber.', rola: 'Se passar da altura, dá para rolar dentro dela.', ampliar: 'Se passar da altura, aparece um botão para abrir a grade inteira.' }[ov] : '',
     hasCompact(t) ? { auto: 'Se faltar espaço, vira a versão reduzida (só o essencial, ex.: só os símbolos).', sim: 'Sempre na versão reduzida (só o essencial).', nao: 'Nunca usa a versão reduzida.' }[t.compact || 'auto'] : '',
     va === 'centro' || ha === 'centro' ? `Conteúdo ${va === 'centro' && ha === 'centro' ? 'bem no meio' : va === 'centro' ? 'centralizado na altura' : 'centralizado na largura'}.` : '',
   ].filter(Boolean).join(' ');
   return `<div class="fitbox">
+    ${m !== 'port' ? `<p class="fitmode">${cm ? `Tamanho e posição só no ${MODE_PT[m]}` : `Tamanho no celular em pé (no ${MODE_PT[m]} o app arruma sozinho)`}</p>` : ''}
     <p class="lab">Tamanho</p>
-    ${row('Largura', seg('w', t.w || 6, [[1, '1/6'], [2, '1/3'], [3, '1/2'], [4, '2/3'], [5, '5/6'], [6, 'Toda']]))}
+    ${row('Largura', cm ? seg('w', t.w || 12, [[2, '1/6'], [3, '1/4'], [4, '1/3'], [6, '1/2'], [8, '2/3'], [9, '3/4'], [12, 'Toda']]) : seg('w', t.w || 6, [[1, '1/6'], [2, '1/3'], [3, '1/2'], [4, '2/3'], [5, '5/6'], [6, 'Toda']]))}
     ${row('Altura', seg('h', h, [[0, 'Auto'], [2, 'P'], [3, 'M'], [5, 'G'], [8, 'GG']]))}
     <p class="lab">Se o conteúdo não couber</p>
     ${row('Na largura', seg('fitw', fw, [['quebra', 'Espalhar'], ['encolhe', 'Diminuir'], ['rola', 'Rolar ↔']]))}
@@ -2337,6 +2497,12 @@ function pageClick(b, d, t, it, dp = cur, lt = t) {
     tpl.forEach((x) => { if (x.items) x.items = []; if ('text' in x) x.text = ''; });
     setTplFrom(TPLK[p.kind], p.key, tpl); toast('Modelo atualizado daqui para frente'); return;
   }
+  if (d.laymode) {
+    const m = MODE();
+    if (d.laymode === 'custom' && !customLay(p)) { makeCustom(p); toast('Agora você arruma esta página no ' + MODE_PT[m]); }
+    else if (d.laymode === 'auto' && customLay(p)) { if (!confirm(`Voltar para a arrumação automática no ${MODE_PT[m]}? A arrumação que você fez para este modo será apagada.`)) return; delete p.lay[m]; p.tiles.forEach((t) => { if (t.lay) delete t.lay[m]; }); }
+    commit(p); render(); return;
+  }
   if ('tplpick' in d) return tplPickSheet(p);
   if ('pltpl' in d) { const { L } = pOf(p); L.tpl = freshTiles(p.tiles, false); saveCfg(); toast('Os próximos períodos desta lista nascem com estas grades'); return; }
   if ('tplnew' in d) return tplNewSheet(p);
@@ -2364,6 +2530,62 @@ function pullBounds() {
 }
 const fmtR = (a, b) => `${a.getDate()}/${pad(a.getMonth() + 1)} a ${b.getDate()}/${pad(b.getMonth() + 1)}`;
 /** Trazer do Notion. opts: {conn} (vai para as páginas dos dias) ou {tile, page} (para uma grade). */
+// ---------------- trazer do Notion automaticamente (desligado por padrão) ----------------
+const AP_RANGES = [['hoje', 'Hoje'], ['semana', 'Esta semana'], ['7dias', 'Próximos 7 dias'], ['mes', 'Este mês']];
+const apState = () => { try { return JSON.parse(localStorage.getItem('ponto:autopull')) || {}; } catch (e) { return {}; } };
+function apRange(r) {
+  const t = today(), d = parse(t);
+  if (r === 'hoje') return [t, t];
+  if (r === '7dias') return [t, ymd(addDays(d, 6))];
+  if (r === 'mes') return [t.slice(0, 8) + '01', ymd(new Date(d.getFullYear(), d.getMonth() + 1, 0))];
+  return pullBounds().map(ymd);
+}
+function autoPullHTML(c) {
+  const ap = c.autoPull || {}, st = apState()[c.id];
+  return `<div class="apbox"><p class="lab">Trazer do Notion automaticamente</p>${seg('apon', ap.on ? 1 : 0, [[0, 'Desligado'], [1, 'Ligado']])}
+    ${ap.on ? `<p class="lab">O quê</p>${seg('aprange', ap.range || 'semana', AP_RANGES)}
+      <p class="lab">Quando</p>${seg('apevery', ap.every ?? 15, [[0, 'Ao abrir o app'], [15, 'E a cada 15 min'], [60, 'E a cada hora']])}
+      <p class="muted">Traz para os dias as tarefas com data no período (o que já está aqui é atualizado). Usa as condições de “Só o que no Notion…” do Trazer…, se houver.${st?.at ? ` Última vez: ${new Date(st.at).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}${st.err ? ' — erro: ' + esc(st.err) : st.n ? ` (${st.n} novas/atualizadas)` : ''}.` : ''}</p>
+      <button class="lk" data-apnow>trazer agora</button>` : '<p class="muted">Desligado: só traz quando você tocar em Trazer….</p>'}</div>`;
+}
+let apBusy = false;
+/** Roda o trazer automático dos bancos que pediram (no máximo no intervalo escolhido). */
+async function autoPull(force = false, only = '') {
+  if (apBusy || !NT.ready() || !navigator.onLine) return;
+  const st = apState(), now = Date.now();
+  const shouldRun = (c) => {
+    if (force) return true;
+    const every = c.autoPull.every ?? 15, at = st[c.id]?.at;
+    if (!AP_OPENED.has(c.id)) return !at || now - at > 60000; // ao abrir (ou voltar depois de um tempo)
+    return every > 0 && (!at || now - at >= every * 60000);
+  };
+  const due = NT.conns().filter((c) => c.autoPull?.on && c.schema && (!only || c.id === only) && shouldRun(c));
+  if (!due.length) return;
+  apBusy = true;
+  let changed = 0;
+  for (const c of due) {
+    AP_OPENED.add(c.id);
+    const [x, y] = apRange(c.autoPull.range || 'semana');
+    try {
+      const r = await NT.pull(c, x, y, { days: (k) => getPage('d', k) }, c.pullConds);
+      const n = (r.added || 0) + (r.updated || 0); changed += n;
+      st[c.id] = { at: Date.now(), n };
+    } catch (err) { st[c.id] = { at: Date.now(), err: err.message }; }
+  }
+  try { localStorage.setItem('ponto:autopull', JSON.stringify(st)); } catch (e) {}
+  apBusy = false;
+  if (changed || R.view === 'ajustes') render();
+  if (force && only) toast(changed ? `${changed} tarefas trazidas do Notion` : 'Nada novo no Notion');
+}
+const AP_OPENED = new Set();
+setTimeout(() => autoPull(), 4000);
+setInterval(() => { if (!document.hidden) autoPull(); }, 5 * 60000);
+let apHiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { apHiddenAt = Date.now(); return; }
+  if (apHiddenAt && Date.now() - apHiddenAt > 10 * 60000) AP_OPENED.clear(); // voltou depois de um tempo = "abriu" de novo
+  setTimeout(() => autoPull(), 1500);
+});
 function pullSheet(opts = {}) {
   const [a, b] = pullBounds();
   let from = ymd(a), to = ymd(b), busy = false, msg = '';
@@ -2710,6 +2932,10 @@ async function settingsClick(b, d) {
     if (d.fins != null) { const box = b.closest('.rule'), inp = box.querySelector('[data-rval]'); insertToken(inp, d.fins); inp.dispatchEvent(new Event('input', { bubbles: true })); return; }
     if ('rnew' in d) { (conn.rules ||= []).push({ id: uid(), dir: 'both', f: 'cat', av: S.cfg.cats[0]?.id, prop: '', val: '', tpl: '' }); saveCfg(); render(); return; }
     if ('cdef' in d) { S.cfg.notion.def = conn.id; saveCfg(); render(); return; }
+    if (d.apon) { (conn.autoPull ||= {}).on = d.apon === '1'; saveCfg(); render(); if (conn.autoPull.on) { toast('Trazer automático ligado'); autoPull(true); } return; }
+    if (d.aprange) { (conn.autoPull ||= {}).range = d.aprange; saveCfg(); render(); return; }
+    if (d.apevery) { (conn.autoPull ||= {}).every = +d.apevery; saveCfg(); render(); return; }
+    if ('apnow' in d) { autoPull(true, conn.id); return; }
     if (d.cauto) { conn.auto = d.cauto === '1'; saveCfg(); render(); toast(conn.auto ? 'Envio automático ligado' : 'Agora só envia quando você mandar'); return; }
     if ('cpull' in d) return pullSheet({ conn });
     if ('csend' in d) return sendSheet({ conn });
@@ -2942,7 +3168,8 @@ view.addEventListener('pointerdown', (e) => {
   e.preventDefault();
   const r = el.getBoundingClientRect(), g = grid.getBoundingClientRect();
   const cs = getComputedStyle(grid), gap = parseFloat(cs.columnGap) || 10, row = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--row')) || 44;
-  TD = { el, grid, mode: grip ? 'move' : rz.dataset.rz, x: e.clientX, y: e.clientY, w0: r.width, h0: r.height, colW: (g.width - 5 * gap) / 6, gap, row };
+  const nc = cs.gridTemplateColumns.split(' ').length || 6;
+  TD = { el, grid, nc, mode: grip ? 'move' : rz.dataset.rz, x: e.clientX, y: e.clientY, w0: r.width, h0: r.height, colW: (g.width - (nc - 1) * gap) / nc, gap, row };
   el.classList.add('dragtile'); document.body.classList.add('dragmode');
   try { el.setPointerCapture?.(e.pointerId); } catch (err) {}
 });
@@ -2964,7 +3191,7 @@ view.addEventListener('pointermove', (e) => {
     return;
   }
   if (TD.mode === 'r' || TD.mode === 'c') {
-    const w = Math.min(6, Math.max(1, Math.round((TD.w0 + (e.clientX - TD.x) + TD.gap) / (TD.colW + TD.gap))));
+    const w = Math.min(TD.nc || 6, Math.max(1, Math.round((TD.w0 + (e.clientX - TD.x) + TD.gap) / (TD.colW + TD.gap))));
     el.style.setProperty('--w', w); TD.w = w;
   }
   if (TD.mode === 'b' || TD.mode === 'c') {
@@ -2981,13 +3208,15 @@ function endTileDrag() {
   el.classList.remove('dragtile'); el.style.transform = ''; document.body.classList.remove('dragmode');
   grid.querySelectorAll('.alignb,.alignr').forEach((o) => o.classList.remove('alignb', 'alignr'));
   const p = cur;
+  const cm = customLay(p);
   if (mode === 'move') {
     const ids = [...grid.querySelectorAll(':scope > .tile')].map((x) => x.dataset.tile);
-    p.tiles.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+    if (cm) p.lay[cm].order = ids;
+    else p.tiles.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
   } else {
     const t = findTile(p, el.dataset.tile);
-    if (td.w) t.w = td.w;
-    if (td.h) { t.h = td.h; t.ov ||= 'rola'; }
+    if (td.w) setLay(p, t, 'w', td.w);
+    if (td.h) { setLay(p, t, 'h', td.h); if (!eff(t, p).ov) setLay(p, t, 'ov', 'rola'); }
   }
   noClick = true; setTimeout(() => { noClick = false; }, 60);
   commit(p); render();

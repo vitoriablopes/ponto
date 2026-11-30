@@ -89,3 +89,10 @@ As condições do lado do Ponto podem ser: sempre, símbolo, feito, caderno, fol
 ## Ligações rápidas e colunas que não dá para ligar
 - Em Ajustes › Notion › banco › Propriedades casadas, "Ligar rápido" liga Concluída (símbolo marcado) a uma caixinha, e Data, Concluída em, Criada em e Notas às colunas do mesmo tipo.
 - Colunas de fórmula, rollup, criado/editado em, ID único e botão são calculadas pelo próprio Notion. Elas aparecem na lista marcadas como "não dá para ligar" e o Ponto nunca tenta escrever nelas.
+
+## Trazer automaticamente (opcional, desligado por padrão)
+Em Ajustes › Notion › banco › "Trazer do Notion automaticamente", escolha **Ligado**. Depois escolha:
+- **O quê:** hoje, esta semana, os próximos 7 dias ou este mês.
+- **Quando:** só ao abrir o app, ou também a cada 15 minutos ou a cada hora enquanto ele está aberto.
+
+As tarefas com data no período vão para as páginas dos dias; o que já existe no Ponto é atualizado. Se você definiu condições em Trazer… › "Só o que no Notion…", elas valem aqui também. Voltar ao app depois de mais de 10 minutos fora conta como abrir de novo.

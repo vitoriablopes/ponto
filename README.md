@@ -41,9 +41,16 @@ O login usa o mesmo projeto do Firebase do Atelier e da Oficina (`js/config.js`)
 - **Rotinas**: Ajustes › Rotinas. Tarefas fixas que entram sozinhas na lista do dia nos dias da semana escolhidos, de hoje em diante. No ⋯ de qualquer lista: "Pôr uma rotina agora" e em qual lista do dia as rotinas entram.
 - **Abre na hora**: o app guarda uma foto da página inicial e mostra essa foto assim que você abre, antes de carregar o resto. Depois carrega as outras páginas e sincroniza. Sem internet, funciona com o que já está no aparelho e sincroniza quando a conexão volta.
 - **Períodos livres**: Ajustes › Períodos. Crie listas (ex.: Faculdade com 2026.2, 2027.1…; Trimestres; Férias) com começo e fim de cada período. Cada período tem uma página, com setas para o anterior e o próximo e "ir para hoje". O calendário dessas páginas mostra só os dias do período: mês a mês ou todos de uma vez (no ⋯ do calendário). No lápis, "Usar como modelo" define as grades dos próximos períodos daquela lista. A lista pode ficar na barra de baixo, que agora cabe até 7 itens.
+- **Computador e celular deitado**: a página tem o mesmo jeito do celular em pé, mas as grades se arrumam sozinhas na tela.
+  - No computador, a página vira 2 colunas lado a lado (3 em telas muito largas), cada uma com a arrumação do celular. A ordem de leitura se mantém, e a página pode rolar.
+  - No celular deitado, as grades se distribuem em colunas e diminuem o necessário para tudo caber na tela, sem rolar (a ordem pode mudar).
+  - Para arrumar do seu jeito uma página num desses modos: no lápis, em "Arrumação no …", escolha **Personalizada**. Mover e redimensionar passa a valer só naquele modo, com as mesmas grades e o mesmo conteúdo. "Automática" volta ao jeito automático.
+  - A arrumação feita no modelo padrão do dia, da semana, do mês ou do ano vale para as páginas novas.
 - **Atalhos no topo**: no dia, "semana · mês · ano"; na semana, "mês · ano"; no mês, "ano".
 - **Filtro por data relativa à página**: "Dia da página", "Semana da página" ou um dia da semana (ex.: S = a segunda daquela semana). Bom para modelos.
 - **Widgets**: hábitos "só o dia" (cabe num quadradinho 1×1 só com o símbolo), humor "só o dia", contadores reduzidos. Em ⋯ › "Em espaço pequeno": versão reduzida automática, sempre reduzida, ou só diminuir até caber. Conteúdo encolhido pode ficar no topo ou centralizado.
+- **Hábitos do mês por semana**: no ⋯ de hábitos mensais, em "Dias do mês", escolha "Por semana" para ver os dias de 7 em 7, alinhados com os dias da semana.
+- **Diminuir para caber**: o conteúdo agora é redesenhado no tamanho menor (nítido) e se reorganiza na largura que sobra, em vez de só ser encolhido como uma imagem. Abaixo de um tamanho mínimo legível, ele para de diminuir e passa a rolar.
 - **Humores**: de 2 a 9, com nomes e cores, em Ajustes › Humor.
 - **Metas dos contadores**: por dia, semana, mês, ano e total, separadas.
 - **Enviar pela grade**: no ⋯ de uma lista ligada ao Notion, "Enviar agora o que esta grade mostra" (respeita o filtro) e a opção de um botão de enviar na própria grade.
