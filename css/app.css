@@ -906,3 +906,19 @@ details.erm[open] > summary::before { transform: rotate(90deg); }
 .er[data-er^="cats"] { flex-wrap: wrap; }
 .er[data-er^="cats"] input[data-ername] { flex: 1 1 80px; min-width: 0; }
 .er[data-er^="cats"] .sc input { width: 64px; }
+/* condições (e / ou / não) e cores por condição */
+.cond.xc { padding: 8px 10px; margin: 4px 0; }
+.cond.xc.ou { margin-top: 2px; }
+.xch { display: flex; gap: 6px; align-items: center; }
+.xch select { flex: 1; min-width: 0; }
+.xcv { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.xcv > select, .xcv > input { flex: 1 1 140px; min-width: 0; }
+.xcv .row { flex: 1 1 100%; }
+.notb { flex: none; border: 1px solid var(--line); border-radius: 999px; padding: 5px 11px; font-size: 13.5px; color: var(--muted); background: var(--paper); }
+.notb[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+.cjoin { display: flex; justify-content: center; margin: 2px 0; }
+.cjoin .seg button { padding: 3px 14px; font-size: 13px; }
+.crule { border: 1px solid var(--line); border-radius: 12px; padding: 10px; margin: 8px 0; }
+.crule .sws { margin: 6px 0 8px; }
+.it.crul .tx, .it.crul .tx .due, .it.crul .tx .pv { color: var(--cr); }
+.it.crul.crs .sym { color: var(--cr); }

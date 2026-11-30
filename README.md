@@ -90,3 +90,9 @@ Veja `NOTION.md` (conector na Cloudflare, vários bancos, regras, templates, fó
 - **Ajustes da grade (⋯):** o tipo da grade vem recolhido no alto, em grupos (Escrever, Tempo, Acompanhar). As opções ficam em seções que abrem e fecham: Conteúdo, Título e texto, Tamanho e encaixe, Ligar a outra página e Notion. As seções que você abriu continuam abertas enquanto mexe.
 - **Lápis da página:** as opções estão em grupos: adicionar grades, tamanho, título, esta página e modelos. Os botões do modelo padrão ganharam nomes mais claros: "Usar esta página como padrão", "Voltar ao padrão" e "Editar o padrão".
 - **Símbolos:** cada símbolo mostra numa linha como se comporta (por exemplo, "conclui ao tocar · risca · fora dos calendários"). Tocando nessa linha, aparecem as opções.
+
+## Condições e cores por condição
+
+- **Listas › Filtro e ordem:** depois de escolher uma data, dá para mostrar o que **não** é aquilo (ex.: tudo que não é da semana da página). Em "Mais condições" você junta quantas quiser com **e** / **ou**, e cada uma pode ser invertida com **não**. Os campos são data, concluída em, criada em, estado, símbolo, texto e as propriedades. As datas podem ser: dia, semana, mês, ano ou período da página; um dia da semana da página; antes ou depois do dia da página; hoje; esta semana; uma data fixa ou um intervalo.
+- **Calendários (mês, semana, agenda do dia, período):** têm o mesmo filtro por condições, que vale também no resumo que abre ao tocar num dia.
+- **Cores por condição (listas e calendários):** pinta o texto, ou o texto e o símbolo, quando a condição é cumprida. Ex.: em cinza o que tem data e não é do período da página. Se mais de uma regra servir, vale a de cima.
