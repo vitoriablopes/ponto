@@ -162,6 +162,67 @@ function migrate(p, t, it) {
 }
 
 // ---------------- render ----------------
+// ---------------- barra de baixo ----------------
+const BAR_ICONS = {
+  casa: '<path d="M4.5 10.5 12 4.5l7.5 6V19a.5.5 0 0 1-.5.5h-4.5v-5h-5v5H5a.5.5 0 0 1-.5-.5Z"/>',
+  ajustes: '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
+  dia: '<circle cx="12" cy="12" r="3.8"/><path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6 18 18M6 18l1.4-1.4M16.6 7.4 18 6"/>',
+  semana: '<rect x="4" y="5.5" width="16" height="13" rx="2"/><path d="M4 9.5h16M8 9.5v9M12 9.5v9M16 9.5v9"/>',
+  mes: '<rect x="4" y="5.5" width="16" height="14" rx="2"/><path d="M4 9.5h16M8 3.5v4M16 3.5v4"/><path d="M8 13h.01M12 13h.01M16 13h.01M8 16.5h.01M12 16.5h.01" stroke-width="2.2"/>',
+  ano: '<rect x="4" y="4.5" width="16" height="15" rx="2"/><path d="M9.3 4.5v15M14.7 4.5v15M4 9.5h16M4 14.5h16"/>',
+  caderno: '<path d="M6 4.5h11.5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H6Z"/><path d="M8.5 4.5v15M11 8.5h5"/>',
+  folha: '<path d="M6.5 4.5h7l4 4v11h-11Z"/><path d="M13.5 4.5v4h4M9 12.5h6M9 15.5h4"/>',
+  estrela: '<path d="M12 4.2l2.3 4.9 5.3.6-3.9 3.6 1.1 5.3L12 15.9l-4.8 2.7 1.1-5.3-3.9-3.6 5.3-.6Z"/>',
+};
+const biSvg = (name) => `<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${BAR_ICONS[name] || BAR_ICONS.folha}</svg>`;
+const DEFAULT_BAR = [{ k: 'casa', v: 'icone' }, { k: 'dia', v: 'texto' }, { k: 'semana', v: 'texto' }, { k: 'mes', v: 'texto' }, { k: 'ajustes', v: 'icone' }];
+const barList = () => (Array.isArray(S.cfg.bar) && S.cfg.bar.length ? S.cfg.bar : DEFAULT_BAR);
+function barInfo(k) {
+  if (k.startsWith('f:')) { const p = S.pages[k.slice(2)]; return p && !p.del ? { href: '#f/' + p.id, label: p.title || 'Folha', icon: 'folha' } : null; }
+  if (k.startsWith('c:')) { const b = S.cfg.books.find((x) => x.id === k.slice(2)); return b ? { href: '#c/' + b.id, label: b.name, icon: 'caderno' } : null; }
+  return { casa: { href: '#casa', label: 'Casa', icon: 'casa' }, dia: { href: '#dia', label: 'Dia', icon: 'dia' }, semana: { href: '#semana', label: 'Semana', icon: 'semana' }, mes: { href: '#mes', label: 'Mês', icon: 'mes' }, ano: { href: '#ano', label: 'Ano', icon: 'ano' }, ajustes: { href: '#ajustes', label: 'Ajustes', icon: 'ajustes' } }[k] || null;
+}
+const barIcon = (e, info) => { const ic = e.icon || info.icon; return BAR_ICONS[ic] ? biSvg(ic) : `<span class="barsym">${svg(ic, '#1d1c1a', false, 22)}</span>`; };
+function barKey() {
+  if (R.view === 'casa') return ['casa'];
+  if (R.view === 'ajustes') return ['ajustes'];
+  if (R.view === 'caderno') return ['c:' + R.key, 'casa'];
+  if (R.view === 'page') {
+    if (R.kind === 'p') { const b = S.cfg.books.find((x) => x.sheets.includes(R.key)); return ['f:' + R.key, b ? 'c:' + b.id : '', 'casa']; }
+    return [{ d: 'dia', w: 'semana', m: 'mes', y: 'ano', t: 'ajustes' }[R.kind]];
+  }
+  return [];
+}
+function renderBar() {
+  const list = barList().map((e) => ({ e, info: barInfo(e.k) })).filter((x) => x.info);
+  const keys = barKey(), on = keys.find((k) => list.some((x) => x.e.k === k));
+  bar.innerHTML = list.map(({ e, info }) => {
+    const label = (e.label || '').trim() || info.label;
+    return `<a href="${info.href}" class="${e.k === on ? 'on' : ''}${e.v === 'icone' ? ' ico' : ''}" aria-label="${esc(label)}">${e.v === 'icone' ? barIcon(e, info) : esc(label)}</a>`;
+  }).join('');
+}
+function barSettingsHTML() {
+  const list = barList();
+  const rows = list.map((e, i) => {
+    const info = barInfo(e.k) || { label: '(apagado)', icon: 'folha' };
+    return `<div class="er barrow" data-bar="${i}"><span class="barprev">${e.v === 'icone' ? barIcon(e, info) : `<b>${esc((e.label || '').trim() || info.label)}</b>`}</span>
+      <input data-barlabel value="${esc(e.label || '')}" placeholder="${esc(info.label)}" aria-label="Nome na barra">
+      ${seg('barv', e.v || 'texto', [['texto', 'Texto'], ['icone', 'Ícone']])}
+      ${e.v === 'icone' ? `<button class="chipb" data-baricon>${barIcon(e, info)} trocar</button>` : ''}
+      <span class="mv"><button class="ib sm" data-barmv="-1" aria-label="Para a esquerda">↑</button><button class="ib sm" data-barmv="1" aria-label="Para a direita">↓</button><button class="ib sm" data-bardel aria-label="Tirar da barra">×</button></span></div>`;
+  }).join('');
+  const used = new Set(list.map((e) => e.k));
+  const opt = (k, l) => (used.has(k) ? '' : `<option value="${esc(k)}">${esc(l)}</option>`);
+  const sheets = S.cfg.books.flatMap((b) => b.sheets.map((id) => S.pages[id]).filter((p) => p && !p.del).map((p) => opt('f:' + p.id, b.name + ' › ' + (p.title || 'Sem título')))).join('');
+  return `<section class="set"><h2>Barra de baixo</h2><p class="muted">Escolha o que aparece embaixo e se cada um é texto ou ícone. Ajustes também fica sempre no alto da casinha.</p>${rows}
+    ${list.length < 6 ? `<select data-baradd aria-label="Adicionar à barra"><option value="">+ adicionar à barra…</option>
+      <optgroup label="Páginas">${opt('casa', 'Casa')}${opt('dia', 'Dia (hoje)')}${opt('semana', 'Semana')}${opt('mes', 'Mês')}${opt('ano', 'Ano')}${opt('ajustes', 'Ajustes')}</optgroup>
+      <optgroup label="Cadernos">${S.cfg.books.map((b) => opt('c:' + b.id, b.name)).join('')}</optgroup>
+      <optgroup label="Folhas">${sheets}</optgroup></select>` : '<p class="muted">A barra cabe até 6 itens.</p>'}
+    <button class="lk" data-barreset>voltar ao padrão</button></section>`;
+}
+const barIconPop = () => `<p class="muted" style="margin:4px 6px">Ícones</p><div class="shg">${Object.keys(BAR_ICONS).map((k) => `<button data-v="${k}" aria-label="${k}">${biSvg(k)}</button>`).join('')}</div><p class="muted" style="margin:6px">Símbolos</p><div class="shg">${SHAPES.map(([id, n]) => `<button data-v="${id}" aria-label="${n}">${svg(id, '#1d1c1a', false, 22)}</button>`).join('')}</div>`;
+
 function applyTheme() {
   const t = ['claro', 'escuro', 'auto'].includes(S.cfg.theme) ? S.cfg.theme : 'claro';
   const root = document.documentElement;
@@ -178,7 +239,7 @@ function render(force) {
   else if (ae && view.contains(ae) && ae.matches('textarea,input,[contenteditable]') && !ae.matches('.addin')) { pendingRender = true; return; }
   pendingRender = false;
   R = route();
-  bar.querySelectorAll('a').forEach((a) => a.classList.toggle('on', a.dataset.tab === R.tab));
+  renderBar();
   document.body.dataset.view = R.view;
   if (R.view === 'page') { cur = getPage(R.kind, R.key); view.innerHTML = pageHTML(cur); sizeAreas(); tickClocks(); }
   else if (R.view === 'casa') view.innerHTML = casaHTML();
@@ -273,7 +334,7 @@ function editBar(p) {
 function tileHTML(lt, lp) {
   const S2 = src(lt), t0 = S2 ? S2.t : lt, p = S2 ? S2.p : lp;
   // a grade ligada usa o conteúdo da original, mas tamanho e título próprios
-  const t = S2 ? { ...t0, id: lt.id, w: lt.w, h: lt.h, ov: lt.ov, title: lt.title || t0.title, showTitle: lt.showTitle, tsz: lt.tsz, tf: lt.tf, tb: lt.tb, ti: lt.ti, tc: lt.tc, items: t0.items, link: lt.link } : lt;
+  const t = S2 ? { ...t0, id: lt.id, w: lt.w, h: lt.h, ov: lt.ov, title: lt.title || t0.title, showTitle: lt.showTitle, tsz: lt.tsz, tf: lt.tf, tb: lt.tb, ti: lt.ti, tc: lt.tc, items: t0.items, link: lt.link, flt: lt.flt, sort: lt.sort, doneLast: lt.doneLast } : lt;
   const w = [2, 3, 4, 6].includes(t.w) ? t.w : 6, h = +t.h || 0;
   const title = t.showTitle && t.title ? `<h2 class="tt ts-${t.tsz || 'm'}${t.tf === 'serif' ? ' serif' : ''}" style="${styleOf(t.tb, t.ti, t.tc)}">${esc(t.title)}</h2>` : '';
   let body = '';
@@ -478,7 +539,7 @@ function casaHTML() {
     const n = liveSheets(b).length;
     return `<a class="bk" href="#c/${b.id}">${bookCover(b)}<b>${b.fav ? `<i class="star" aria-label="Favorito">${STAR(true)}</i>` : ''}${esc(b.name)}</b><span>${n ? n + (n === 1 ? ' folha' : ' folhas') : 'vazio'}</span></a>`;
   }).join('');
-  return `<header class="hello"><h1>${greeting()}${name ? ', ' + esc(name) : ''}</h1><p class="sub">${cap(DIAS[d.getDay()])}, ${d.getDate()} de ${MESES[d.getMonth()]}</p></header>
+  return `<a class="gear" href="#ajustes" aria-label="Ajustes">${biSvg('ajustes')}</a><header class="hello"><h1>${greeting()}${name ? ', ' + esc(name) : ''}</h1><p class="sub">${cap(DIAS[d.getDay()])}, ${d.getDate()} de ${MESES[d.getMonth()]}</p></header>
     <div class="sortrow"><span class="sorts">${[['recente', 'mexidos por último'], ['alfa', 'A–Z']].map(([v, l]) => `<button class="lk${mode === v ? ' on' : ''}" data-bsort="${v}" aria-pressed="${mode === v}">${l}</button>`).join('')}</span>
       <span class="sorts" aria-label="Cadernos por linha">${[2, 3, 4].map((n) => `<button class="lk${cols === n ? ' on' : ''}" data-bcols="${n}" aria-pressed="${cols === n}" aria-label="${n} por linha">${n}</button>`).join('')}<span class="muted">por linha</span></span></div>
     <div class="lib bc${cols}">${books}<button class="bk" data-newbook><span class="cover new"><span>+</span></span><b>Novo caderno</b><span>&nbsp;</span></button></div>
@@ -581,6 +642,7 @@ function settingsHTML() {
   return `<header class="ph"><div class="pht"><h1 class="ts-m">Ajustes</h1></div></header>
   <section class="set"><h2>Conta</h2>${conta}</section>
   <section class="set"><h2>Seu nome</h2><input data-name value="${esc(S.cfg.name || '')}" placeholder="Como quer ser chamada" aria-label="Seu nome" autocomplete="nickname"></section>
+  ${barSettingsHTML()}
   <section class="set"><h2>Aparência</h2>${seg('theme', S.cfg.theme || 'claro', [['claro', 'Claro'], ['escuro', 'Escuro'], ['auto', 'Igual ao celular']])}</section>
   <section class="set"><h2>Ao abrir o app</h2><select data-home aria-label="Página inicial">${homeOpts.map(([v, l]) => `<option value="${esc(v)}"${S.cfg.home === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></section>
   <section class="set"><h2>Símbolos</h2><p class="muted">Vazado é a fazer; preenchido é feito. Toque no símbolo ou na cor para trocar.</p>${editorRows('cats')}<button class="lk" data-newcat>+ novo símbolo</button></section>
@@ -661,7 +723,10 @@ function tileSheet(tid) {
     ${t.type === 'lista' && !t.link ? `<p class="lab">Estilo da lista</p>${seg('ls', t.ls || 'simbolos', [['simbolos', 'Símbolos'], ['check', 'Caixinha'], ['bullets', 'Marcadores'], ['numeros', 'Números']])}
       <div class="row">${seg('sdue', t.showDue === false ? 0 : 1, [[1, 'Prazo ao lado'], [0, 'Sem prazo ao lado']])}</div>
       ${(t.ls || 'simbolos') !== 'simbolos' ? `<div class="row">${seg('lstrike', t.lstrike === false ? 0 : 1, [[1, 'Riscar ao concluir'], [0, 'Não riscar']])}</div>` : '<p class="muted">Cada símbolo segue o que está em Ajustes › Símbolos.</p>'}
-      <details class="help"${t.flt || t.sort ? ' open' : ''}><summary>Filtro e ordem</summary>
+      ${NT.linked() && NT.conns().length ? `<p class="lab">Notion</p>
+        <select data-tndb aria-label="Banco do Notion desta grade"><option value=""${!NT.connFor(t) ? ' selected' : ''}>Só no app (sem Notion)</option>${NT.conns().map((c) => `<option value="${c.id}"${t.ndb === c.id ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+        ${NT.connFor(t) ? `<p class="muted">${NT.connFor(t).auto === false ? 'Este banco só recebe quando você manda.' : 'Tudo que entra nesta grade vai para lá.'}</p><div class="chips"><button data-tpull>Trazer…</button><button data-tsend>Enviar…</button></div>` : ''}` : ''}` : ''}
+    ${t.type === 'lista' ? `<details class="help"${t.flt || t.sort ? ' open' : ''}><summary>Filtro e ordem${t.link ? ' (só desta grade)' : ''}</summary>
         <p class="lab">Mostrar</p>${seg('fst', t.flt?.st || 'todas', [['todas', 'Todas'], ['afazer', 'A fazer'], ['feitas', 'Feitas']])}
         <p class="lab">Só estes símbolos</p><div class="chips cats">${S.cfg.cats.map((c) => `<button data-fcat="${c.id}" aria-pressed="${!!t.flt?.cats?.includes(c.id)}">${svg(c.shape, c.color, false, 16)} ${esc(c.name)}</button>`).join('')}</div>
         <p class="lab">Prazo</p>${seg('fdue', t.flt?.due || '', [['', 'Qualquer'], ['com', 'Com prazo'], ['sem', 'Sem prazo'], ['hoje', 'Hoje'], ['semana', 'Esta semana'], ['atrasadas', 'Atrasadas']])}
@@ -669,10 +734,7 @@ function tileSheet(tid) {
         <p class="lab">Ordem</p>${seg('fsort', t.sort || 'manual', [['manual', 'Como entraram'], ['prazo', 'Prazo'], ['simbolo', 'Símbolo'], ['alfa', 'A–Z'], ['recentes', 'Mais novas']])}
         <div class="row">${seg('fdl', t.doneLast ? 1 : 0, [[0, 'Feitas no lugar'], [1, 'Feitas no fim']])}</div>
         ${filtered(t) ? '<button class="lk" data-fclear>limpar filtro</button>' : ''}
-      </details>
-      ${NT.linked() && NT.conns().length ? `<p class="lab">Notion</p>
-        <select data-tndb aria-label="Banco do Notion desta grade"><option value=""${!NT.connFor(t) ? ' selected' : ''}>Só no app (sem Notion)</option>${NT.conns().map((c) => `<option value="${c.id}"${t.ndb === c.id ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
-        ${NT.connFor(t) ? `<p class="muted">${NT.connFor(t).auto === false ? 'Este banco só recebe quando você manda.' : 'Tudo que entra nesta grade vai para lá.'}</p><div class="chips"><button data-tpull>Trazer…</button><button data-tsend>Enviar…</button></div>` : ''}` : ''}` : ''}
+      </details>` : ''}
     ${t.type === 'relogio' ? `<p class="lab">Relógio</p><div class="row">${seg('clk', t.clk || 'analogico', [['analogico', 'Analógico'], ['digital', 'Digital']])}${seg('sec', t.sec ? 1 : 0, [[0, 'Sem segundos'], [1, 'Com segundos']])}</div>` : ''}
     ${t.type === 'contagem' ? `<label class="f">Contar até<input type="date" data-cdate value="${esc(t.date || '')}"></label>` : ''}
     <p class="lab">Largura</p>${seg('w', t.w || 6, [[2, '1/3'], [3, '1/2'], [4, '2/3'], [6, 'Inteira']])}
@@ -981,6 +1043,7 @@ function pop(anchor, html, onPick) {
   el.style.left = left + 'px'; el.style.top = top + 'px';
   el.addEventListener('click', (e) => {
     const b = e.target.closest('[data-v]'); if (b) { onPick(b.dataset.v); closePop(); return; }
+    if (e.target.closest('[data-popcharok]')) { const v = [...el.querySelector('[data-popchar]').value.trim()].slice(0, 2).join(''); if (v) { onPick('txt:' + v); closePop(); } return; }
     if (e.target.closest('[data-pophexok]')) { let v = el.querySelector('[data-pophex]').value.trim(); if (v && v[0] !== '#') v = '#' + v; if (/^#[0-9a-f]{6}$/i.test(v)) { onPick(v.toLowerCase()); closePop(); } }
   });
   el.addEventListener('change', (e) => { if (e.target.type === 'color') { onPick(e.target.value); closePop(); } });
@@ -989,7 +1052,8 @@ function pop(anchor, html, onPick) {
   POP = { el, out };
 }
 const catPop = () => S.cfg.cats.map((c) => `<button data-v="${c.id}">${svg(c.shape, c.color, false, 18)}<span>${esc(c.name)}</span></button>`).join('') + '<a class="lk" href="#ajustes">editar símbolos</a>';
-const shapePop = (color) => `<div class="shg">${SHAPES.map(([id, n]) => `<button data-v="${id}" aria-label="${n}">${svg(id, color, false, 22)}</button>`).join('')}</div>`;
+const shapePop = (color) => `<div class="shg">${SHAPES.map(([id, n]) => `<button data-v="${id}" aria-label="${n}" title="${n}">${svg(id, color, false, 22)}</button>`).join('')}</div>
+  <div class="row hexrow"><input class="hex" data-popchar maxlength="4" placeholder="letra ou emoji" aria-label="Letra ou emoji como símbolo"><button class="btn" data-popcharok>usar</button></div>`;
 const colorPop = () => `<div class="sws">${COLORS.map(([c, n]) => `<button class="sw" style="background:${c}" data-v="${c}" aria-label="${n}"></button>`).join('')}${(S.cfg.favColors || []).map((c) => `<button class="sw" style="background:${c}" data-v="${c}" aria-label="${c}"></button>`).join('')}<label class="sw custom" aria-label="Outra cor">+<input type="color"></label></div>
   <div class="row hexrow"><input class="hex" data-pophex placeholder="#hex" maxlength="7" aria-label="Código hex"><button class="btn" data-pophexok>usar</button></div>`;
 
@@ -1247,6 +1311,17 @@ async function settingsClick(b, d) {
     }
     return;
   }
+  const br = b.closest('[data-bar]');
+  if (br) {
+    const list = (S.cfg.bar = barList().map((x) => ({ ...x }))), i = +br.dataset.bar, e = list[i];
+    if (d.barv) e.v = d.barv;
+    else if ('baricon' in d) return pop(b, barIconPop(), (v) => { e.icon = v; saveCfg(); render(); });
+    else if (d.barmv) { const j = i + +d.barmv; if (j < 0 || j >= list.length) return; list.splice(i, 1); list.splice(j, 0, e); }
+    else if ('bardel' in d) { if (list.length < 2) return toast('Deixe pelo menos um item'); list.splice(i, 1); }
+    else return;
+    saveCfg(); render(); return;
+  }
+  if ('barreset' in d) { S.cfg.bar = null; saveCfg(); render(); return; }
   const cn = b.closest('[data-conn]'), conn = cn && NT.connById(cn.dataset.conn);
   if (conn) {
     const rl = b.closest('[data-rule]');
@@ -1340,6 +1415,7 @@ view.addEventListener('input', (e) => {
       cfgSoon(true); return;
     }
     if ('name' in d) { S.cfg.name = el.value; cfgSoon(); return; }
+    if ('barlabel' in d) { const i = +el.closest('[data-bar]').dataset.bar; S.cfg.bar = barList().map((x) => ({ ...x })); S.cfg.bar[i].label = el.value; cfgSoon(); renderBar(); return; }
     if (d.nf) { S.cfg.notion = { ...S.cfg.notion, [d.nf]: el.value.trim() }; cfgSoon(); return; }
     const cn = el.closest('[data-conn]'), conn = cn && NT.connById(cn.dataset.conn);
     if (conn && 'cname' in d) { conn.name = el.value; cfgSoon(); return; }
@@ -1364,6 +1440,7 @@ view.addEventListener('change', async (e) => {
     else if ('rtpl' in d) { r.tpl = el.value; saveCfg(); }
     return;
   }
+  if ('baradd' in d && el.value) { S.cfg.bar = [...barList(), { k: el.value, v: ['casa', 'ajustes'].includes(el.value) ? 'icone' : 'texto' }]; saveCfg(); render(); return; }
   if ('home' in d) { S.cfg.home = el.value; saveCfg(); toast('Página inicial salva'); return; }
   if ('prtype' in d) { const x = S.cfg.props.find((y) => y.id === el.closest('[data-pr]').dataset.pr); x.type = el.value; saveCfg(); NT.queueSchema(); render(); return; }
   if ('erfix' in d) { const [, id] = el.closest('[data-er]').dataset.er.split('|'); S.cfg.cats.find((x) => x.id === id).fix = el.value; saveCfg(); render(); return; }
@@ -1396,10 +1473,58 @@ view.addEventListener('keydown', (e) => {
 });
 view.addEventListener('focusout', () => { setTimeout(() => { if (pendingRender && !SHEET) render(); }, 0); });
 
+// ---------------- toque longo para reordenar tarefas ----------------
+let DR = null, noClick = false;
+view.addEventListener('pointerdown', (e) => {
+  const li = e.target.closest('ul.items > li.it');
+  if (!li || (e.pointerType === 'mouse' && e.button !== 0)) return;
+  DR = { li, ul: li.parentElement, x: e.clientX, y: e.clientY, active: false };
+  DR.timer = setTimeout(() => {
+    if (!DR) return;
+    DR.active = true;
+    li.classList.add('dragging'); document.body.classList.add('dragmode');
+    navigator.vibrate?.(12);
+  }, 420);
+});
+view.addEventListener('pointermove', (e) => {
+  if (!DR) return;
+  if (!DR.active) { if (Math.hypot(e.clientX - DR.x, e.clientY - DR.y) > 8) { clearTimeout(DR.timer); DR = null; } return; }
+  e.preventDefault();
+  let before = null;
+  for (const it of DR.ul.querySelectorAll(':scope > li.it')) {
+    if (it === DR.li) continue;
+    const r = it.getBoundingClientRect();
+    if (e.clientY < r.top + r.height / 2) { before = it; break; }
+  }
+  if (before !== DR.li.nextElementSibling) DR.ul.insertBefore(DR.li, before);
+  if (e.clientY < 70) scrollBy(0, -8); else if (e.clientY > innerHeight - 90) scrollBy(0, 8);
+});
+function endDrag() {
+  if (!DR) return;
+  clearTimeout(DR.timer);
+  const d = DR; DR = null;
+  if (!d.active) return;
+  d.li.classList.remove('dragging'); document.body.classList.remove('dragmode');
+  noClick = true; setTimeout(() => { noClick = false; }, 60);
+  const lt = findTile(cur, d.ul.closest('[data-tile]').dataset.tile), L = tgt(cur, lt);
+  const ids = [...d.ul.querySelectorAll(':scope > li.it')].map((x) => x.dataset.item);
+  const items = L.t.items, pos = ids.map((id) => items.findIndex((x) => x.id === id)).filter((i) => i >= 0).sort((a, b) => a - b);
+  const moved = ids.map((id) => items.find((x) => x.id === id)).filter(Boolean);
+  pos.forEach((at, k) => { items[at] = moved[k]; });
+  if ((lt.sort && lt.sort !== 'manual') || lt.doneLast) { lt.sort = 'manual'; lt.doneLast = false; commit(cur); toast('Ordem manual ligada nesta grade'); }
+  commit(L.p); refreshTile(lt.id);
+}
+addEventListener('pointerup', endDrag);
+addEventListener('pointercancel', () => { if (DR && !DR.active) { clearTimeout(DR.timer); DR = null; } else endDrag(); });
+document.addEventListener('touchmove', (e) => { if (DR?.active) e.preventDefault(); }, { passive: false });
+view.addEventListener('contextmenu', (e) => { if (e.target.closest('ul.items > li.it')) e.preventDefault(); });
+view.addEventListener('click', (e) => { if (noClick) { e.stopPropagation(); e.preventDefault(); } }, true);
+
 // deslizar para mudar de dia/semana/mês
 let sx = 0, sy = 0, st = 0;
 view.addEventListener('touchstart', (e) => { const t = e.touches[0]; sx = t.clientX; sy = t.clientY; st = Date.now(); }, { passive: true });
 view.addEventListener('touchend', (e) => {
+  if (document.body.classList.contains('dragmode') || noClick) return;
   if (R.view !== 'page' || !['d', 'w', 'm', 'y'].includes(R.kind) || editing) return;
   if (e.target.closest('input,textarea,.hcs,.days,.wk')) return;
   const t = e.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy;

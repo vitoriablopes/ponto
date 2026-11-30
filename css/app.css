@@ -504,3 +504,22 @@ h1.serif.ts-m, .h1in.serif.ts-m { font-size: 36px; }
 .cnts { justify-content: center; grid-template-columns: repeat(auto-fit, minmax(118px, 160px)); }
 /* números sempre da mesma altura (nunca algarismos "de texto") */
 html, body, button, input, select, textarea, .serif, h1, h2, h3, .cv-label { font-variant-numeric: lining-nums; font-feature-settings: "lnum" 1; }
+
+/* arrastar tarefas */
+ul.items > li.it { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+li.it.dragging { background: var(--hi); border-radius: 10px; box-shadow: 0 6px 18px rgba(var(--sh), .18); position: relative; z-index: 2; margin: 0 -6px; padding: 0 6px; }
+body.dragmode { overscroll-behavior: none; }
+body.dragmode * { cursor: grabbing !important; }
+/* seletor de símbolos */
+.pop { max-height: 72vh; overflow: auto; }
+.pop .shg { grid-template-columns: repeat(7, 40px); }
+/* barra */
+#bar a.ico { display: grid; place-items: center; padding: 11px 2px 12px; }
+#bar a.ico.on::after { bottom: 5px; }
+.barsym svg { width: 22px; height: 22px; }
+.barrow .barprev { min-width: 56px; display: grid; place-items: center; font-size: 14px; }
+.barrow .barprev b { font-weight: 500; }
+.barrow > input { flex: 1 1 110px; }
+.gear { position: absolute; right: max(14px, env(safe-area-inset-right)); top: calc(18px + env(safe-area-inset-top)); color: var(--muted); padding: 8px; }
+body[data-view="casa"] #view { position: relative; }
+svg[fill="none"] { fill: none; }

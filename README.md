@@ -20,6 +20,9 @@ O login usa o mesmo projeto do Firebase do Atelier e da Oficina (`js/config.js`)
 - **Símbolos fixos**: em Ajustes › Símbolos, "Ao tocar no símbolo" pode ser concluir, sempre vazado ou sempre preenchido (bom para notas, ideias, eventos).
 - **Modelos** valem do período atual para frente; o que já passou fica como estava.
 - **Tipos de grade**: lista (símbolos, caixinha, marcadores ou números), texto/pergunta, calendário do mês, semana, hábitos (mensal ou semanal), relógio (analógico ou digital), contagem regressiva.
+- **Reordenar**: segure uma tarefa por meio segundo e arraste.
+- **Barra de baixo**: Ajustes › Barra de baixo escolhe quais páginas (casa, dia, semana, mês, ano, cadernos, folhas, ajustes) aparecem, em que ordem, e se cada uma é texto ou ícone.
+- **Símbolos**: 57 formas, ou qualquer letra/emoji.
 - **Tarefas**: toque no símbolo para concluir; toque no texto para ver detalhes (prazo, concluída em, criada em, notas, suas propriedades, levar para amanhã).
 - **Atalhos**: em Ajustes › Símbolos, cada símbolo tem um atalho. Numa lista, escreva `/fac` + espaço e o próximo item já entra com aquele símbolo.
 - **Modelos**: Ajustes › Modelos (ou lápis › "Usar como modelo") define como nasce cada dia, semana, mês e ano, daquele período em diante.
