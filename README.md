@@ -15,10 +15,14 @@ O login usa o mesmo projeto do Firebase do Atelier e da Oficina (`js/config.js`)
 - **Barra de baixo**: casinha (Bom dia + estante de cadernos), Dia, Semana, Mês, ajustes.
 - **Lápis** no alto de qualquer página: mostra o ⋯ de cada grade (tipo, tamanho, título, fonte, cor, filtro, ordem, Notion) e a barra para adicionar grades, mudar o título da página e definir a página onde o app abre. Fora do lápis, tudo fica limpo.
 - **Tamanho da grade**: largura (1/3, 1/2, 2/3, inteira) e altura. Com altura escolhida, você decide o que acontece quando o conteúdo passa: a grade cresce, você rola dentro dela, ou toca no ícone do canto para ampliar. Calendários se ajustam ao tamanho da grade.
+- **Grades ligadas**: no ⋯ de uma grade, "Ligar a uma grade de outra página" faz ela mostrar e editar a mesma lista, texto, contador ou hábitos de outra página.
+- **Contadores**: tipo de grade Contador (total, por dia, semana ou mês, com meta). Crie em Ajustes › Contadores ou direto na grade.
+- **Símbolos fixos**: em Ajustes › Símbolos, "Ao tocar no símbolo" pode ser concluir, sempre vazado ou sempre preenchido (bom para notas, ideias, eventos).
+- **Modelos** valem do período atual para frente; o que já passou fica como estava.
 - **Tipos de grade**: lista (símbolos, caixinha, marcadores ou números), texto/pergunta, calendário do mês, semana, hábitos (mensal ou semanal), relógio (analógico ou digital), contagem regressiva.
 - **Tarefas**: toque no símbolo para concluir; toque no texto para ver detalhes (prazo, concluída em, criada em, notas, suas propriedades, levar para amanhã).
 - **Atalhos**: em Ajustes › Símbolos, cada símbolo tem um atalho. Numa lista, escreva `/fac` + espaço e o próximo item já entra com aquele símbolo.
-- **Modelos**: Ajustes › Modelos (ou lápis › "Usar como modelo") define como nasce cada dia, semana e mês.
+- **Modelos**: Ajustes › Modelos (ou lápis › "Usar como modelo") define como nasce cada dia, semana, mês e ano, daquele período em diante.
 - **Capas**: dentro de um caderno, toque na capa.
 - **Deslize** para os lados para mudar de dia/semana/mês. No computador, as setas do teclado fazem o mesmo.
 

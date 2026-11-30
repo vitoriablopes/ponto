@@ -1,3 +1,9 @@
+@font-face { font-family: 'Jost'; font-style: normal; font-weight: 300; font-display: swap; src: url(../fonts/jost-latin-300-normal.woff2) format('woff2'); }
+@font-face { font-family: 'Jost'; font-style: italic; font-weight: 300; font-display: swap; src: url(../fonts/jost-latin-300-italic.woff2) format('woff2'); }
+@font-face { font-family: 'Jost'; font-style: normal; font-weight: 400; font-display: swap; src: url(../fonts/jost-latin-400-normal.woff2) format('woff2'); }
+@font-face { font-family: 'Jost'; font-style: italic; font-weight: 400; font-display: swap; src: url(../fonts/jost-latin-400-italic.woff2) format('woff2'); }
+@font-face { font-family: 'Jost'; font-style: normal; font-weight: 500; font-display: swap; src: url(../fonts/jost-latin-500-normal.woff2) format('woff2'); }
+@font-face { font-family: 'Jost'; font-style: italic; font-weight: 500; font-display: swap; src: url(../fonts/jost-latin-500-italic.woff2) format('woff2'); }
 /*
 VOICE   quieto, de caderno: nada compete com o que você escreveu
 IDEA    uma folha de bullet journal dividida em grades, como no Grid Diary e no xTiles
@@ -21,7 +27,7 @@ LAYOUT  6 colunas que valem igual no celular e no computador; barra de cadernos 
 html { -webkit-text-size-adjust: 100%; }
 body {
   margin: 0; background: var(--bg); color: var(--ink);
-  font: 16px/1.45 "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif;
+  font: 400 16.5px/1.45 Jost, "Helvetica Neue", Arial, system-ui, sans-serif;
   -webkit-font-smoothing: antialiased; overflow-x: clip;
   -webkit-tap-highlight-color: transparent;
 }
@@ -449,3 +455,52 @@ h1.serif.ts-p { font-size: 24px; } h1.serif.ts-m { font-size: 34px; } h1.serif.t
   }
 }
 .cover { box-shadow: 0 1px 1px rgba(var(--sh), .08), 0 8px 18px -10px rgba(var(--sh), .45); }
+
+/* contador */
+.cnts { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; }
+.cn { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 4px 0; }
+.cnh { display: flex; align-items: center; gap: 5px; font-size: 14px; color: var(--muted); }
+.cnh svg { fill: none; }
+.cnr { display: flex; align-items: center; gap: 6px; }
+.cnr b { font-family: var(--serif); font-weight: 500; font-size: 44px; line-height: 1.1; min-width: 1.4em; font-variant-numeric: lining-nums tabular-nums; }
+.cnb { color: var(--muted); font-size: 22px; border: 1px solid var(--line); }
+.cn small { font-size: 12px; color: var(--muted); min-height: 1em; }
+.sym.fixed { cursor: pointer; }
+.linkb { display: block; font-size: 12px; padding: 0 0 6px; text-decoration: none; }
+
+.srcs { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; max-height: 50vh; overflow: auto; }
+.srcs button { text-align: left; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
+.srcs button:disabled { opacity: .55; }
+
+/* tipografia: Jost (corpo) + Cormorant Garamond (títulos) */
+:root { --sans: Jost, "Helvetica Neue", Arial, system-ui, sans-serif; }
+h1 { font-weight: 400; letter-spacing: -.005em; }
+h1.serif.ts-p, .h1in.serif.ts-p { font-size: 26px; }
+h1.serif.ts-m, .h1in.serif.ts-m { font-size: 38px; }
+h1.serif.ts-g, .h1in.serif.ts-g { font-size: 50px; }
+h1.serif { line-height: 1; }
+.kick { margin: 0 0 2px; font-size: 14px; color: var(--muted); letter-spacing: .01em; }
+.sub { margin-top: 6px; }
+.ph { margin: 8px 0 18px; }
+.tt { font-weight: 500; letter-spacing: .005em; }
+.tt.ts-p { font-size: 13.5px; } .tt.ts-m { font-size: 16.5px; } .tt.ts-g { font-size: 21px; font-weight: 400; }
+.tt.serif.ts-p { font-size: 17px; font-weight: 600; } .tt.serif.ts-m { font-size: 21px; font-weight: 600; } .tt.serif.ts-g { font-size: 28px; font-weight: 500; }
+.tx { font-size: 16.5px; line-height: 1.38; padding: 7px 0; }
+.it .sym { min-height: 37px; }
+.addin, .ta { font-size: 16.5px; }
+.tile { border-radius: 14px; padding: 14px 14px 10px; }
+#bar a { font-size: 14px; letter-spacing: .015em; }
+.chips button, .btn, .chipb, .seg button { font-size: 14.5px; }
+.lab { letter-spacing: .01em; }
+.hn { font-size: 15px; }
+.wl b { font-weight: 400; }
+.cd b { font-weight: 400; }
+.chl { font-weight: 500; }
+.bk > b { font-weight: 400; }
+.hello h1 { font-size: 46px; }
+.set h2, .book h2, .shh h3 { font-family: var(--serif); font-weight: 600; font-size: 22px; }
+h1.serif, .h1in.serif, .hello h1, .cnr b, .cnt b { font-variant-numeric: lining-nums; }
+h1.serif.ts-m, .h1in.serif.ts-m { font-size: 36px; }
+.cnts { justify-content: center; grid-template-columns: repeat(auto-fit, minmax(118px, 160px)); }
+/* números sempre da mesma altura (nunca algarismos "de texto") */
+html, body, button, input, select, textarea, .serif, h1, h2, h3, .cv-label { font-variant-numeric: lining-nums; font-feature-settings: "lnum" 1; }

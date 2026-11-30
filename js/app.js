@@ -51,29 +51,56 @@ function route() {
   let r;
   if (a === 'dia') r = { view: 'page', kind: 'd', key: isDate(b) ? b : today() };
   else if (a === 'semana') r = { view: 'page', kind: 'w', key: ymd(weekStartOf(isDate(b) ? parse(b) : new Date())) };
+  else if (a === 'ano') r = { view: 'page', kind: 'y', key: /^\d{4}$/.test(b || '') ? b : String(new Date().getFullYear()) };
   else if (a === 'mes') r = { view: 'page', kind: 'm', key: /^\d{4}-\d{2}$/.test(b || '') ? b : today().slice(0, 7) };
   else if (a === 'f') r = S.pages[b] && !S.pages[b].del ? { view: 'page', kind: 'p', key: b } : { view: 'casa' };
-  else if (a === 'modelo') r = { view: 'page', kind: 't', key: ['dia', 'semana', 'mes'].includes(b) ? b : 'dia' };
+  else if (a === 'modelo') r = { view: 'page', kind: 't', key: ['dia', 'semana', 'mes', 'ano'].includes(b) ? b : 'dia' };
   else if (a === 'casa' || a === 'cadernos') r = { view: 'casa' };
   else if (a === 'c') r = S.cfg.books.some((x) => x.id === b) ? { view: 'caderno', key: b } : { view: 'casa' };
   else if (a === 'ajustes') r = { view: 'ajustes' };
   else r = { view: 'page', kind: 'd', key: today() };
-  r.tab = { d: 'dia', w: 'semana', m: 'mes', p: 'casa', t: 'ajustes' }[r.kind] || { casa: 'casa', caderno: 'casa', ajustes: 'ajustes' }[r.view];
+  r.tab = { d: 'dia', w: 'semana', m: 'mes', y: 'mes', p: 'casa', t: 'ajustes' }[r.kind] || { casa: 'casa', caderno: 'casa', ajustes: 'ajustes' }[r.view];
   return r;
 }
 const go = (h) => { if (location.hash.slice(1) === h) render(); else location.hash = h; };
 
 // ---------------- páginas ----------------
-const TPLK = { d: 'dia', w: 'semana', m: 'mes' };
+const TPLK = { d: 'dia', w: 'semana', m: 'mes', y: 'ano' };
+/** Chave do período atual de cada modelo (para comparar com as versões). */
+function nowKey(kn) {
+  const n = new Date();
+  return { dia: ymd(n), semana: ymd(weekStartOf(n)), mes: ymd(n).slice(0, 7), ano: String(n.getFullYear()) }[kn];
+}
+// Versões dos modelos: S.cfg.tplv[modelo] = [{from, tiles}]. Uma página ainda não editada usa a
+// versão que valia no período dela; mudar o modelo vale dali para frente.
+function ensureBase(kn) {
+  const v = ((S.cfg.tplv ||= {})[kn] ||= []);
+  if (!v.length) v.push({ from: '0000', tiles: clone(S.cfg.tpl[kn] || []) });
+  return v;
+}
+function setTplFrom(kn, from, tiles) {
+  const v = ensureBase(kn).filter((x) => x.from < from);
+  v.push({ from, tiles: clone(tiles) });
+  S.cfg.tplv[kn] = v;
+  S.cfg.tpl[kn] = clone(tiles);
+  saveCfg();
+}
+function tplFor(kn, key) {
+  const v = S.cfg.tplv?.[kn];
+  if (!v?.length) return S.cfg.tpl[kn] || [];
+  let pick = v[0];
+  for (const x of v) if (x.from <= key) pick = x;
+  return pick.tiles;
+}
 function getPage(kind, key) {
-  if (kind === 't') return { id: 'tpl', kind: 't', key, tiles: S.cfg.tpl[key] || (S.cfg.tpl[key] = []) };
+  if (kind === 't') { ensureBase(key); return { id: 'tpl', kind: 't', key, tiles: S.cfg.tpl[key] || (S.cfg.tpl[key] = []) }; }
   const id = kind === 'p' ? key : kind + '-' + key;
   const p = S.pages[id];
   if (p && !p.del) return p;
-  return { id, kind, key, tiles: clone(S.cfg.tpl[TPLK[kind]] || []), virtual: true };
+  return { id, kind, key, tiles: clone(tplFor(TPLK[kind], key)), virtual: true };
 }
 function commit(p = cur) {
-  if (p.kind === 't') { S.cfg.tpl[p.key] = p.tiles; saveCfg(); return; }
+  if (p.kind === 't') { setTplFrom(p.key, nowKey(p.key), p.tiles); S.cfg.tpl[p.key] = p.tiles; return; }
   delete p.virtual; savePage(p);
 }
 let cT = null;
@@ -82,9 +109,17 @@ function ctxDate(p) {
   if (p.kind === 'd') return parse(p.key);
   if (p.kind === 'w') return addDays(parse(p.key), 3);
   if (p.kind === 'm') return parse(p.key + '-01');
+  if (p.kind === 'y') { const n = new Date(); return +p.key === n.getFullYear() ? n : parse(p.key + '-01-01'); }
   return new Date();
 }
 const findTile = (p, id) => p.tiles.find((t) => t.id === id);
+/** Grade ligada: devolve a página e a grade original. */
+function src(t) {
+  if (!t?.link) return null;
+  const p = S.pages[t.link.pg], st = p && !p.del ? p.tiles.find((x) => x.id === t.link.tile) : null;
+  return st && !st.link ? { p, t: st } : null;
+}
+const tgt = (p, t) => src(t) || { p, t };
 function dayItems(key) {
   const p = S.pages['d-' + key];
   if (!p || p.del) return [];
@@ -169,38 +204,43 @@ function sizeAreas() {
 function autosize(ta) { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; }
 
 function pageHTML(p) {
-  const kindName = { d: 'dia', w: 'semana', m: 'mes' }[p.kind];
-  let title = '', sub = '', nav = !!kindName;
+  const kindName = { d: 'dia', w: 'semana', m: 'mes', y: 'ano' }[p.kind];
+  let title = '', sub = '', kick = '', nav = !!kindName;
   if (p.kind === 'd') {
     const d = parse(p.key);
-    title = `${cap(DIAS[d.getDay()])}, ${d.getDate()} de ${MESES[d.getMonth()]}`;
-    sub = d.getFullYear() + (p.key === today() ? ' · hoje' : ' · <button class="lk" data-go="dia">ir para hoje</button>');
+    kick = DIAS[d.getDay()] + (p.key === today() ? ' · hoje' : '');
+    title = `${d.getDate()} de ${MESES[d.getMonth()]}`;
+    sub = `<button class="lk" data-go="ano/${d.getFullYear()}">${d.getFullYear()}</button>` + (p.key === today() ? '' : ' · <button class="lk" data-go="dia">ir para hoje</button>');
   } else if (p.kind === 'w') {
     const a = parse(p.key), b = addDays(a, 6);
     title = a.getMonth() === b.getMonth() ? `${a.getDate()} – ${b.getDate()} de ${MESES[a.getMonth()]}` : `${a.getDate()} ${MESES[a.getMonth()].slice(0, 3)} – ${b.getDate()} ${MESES[b.getMonth()].slice(0, 3)}`;
     const now = ymd(weekStartOf(new Date())) === p.key;
-    sub = 'Semana · ' + b.getFullYear() + (now ? '' : ' · <button class="lk" data-go="semana">esta semana</button>');
+    kick = 'semana' + (now ? ' · esta' : '');
+    sub = `<button class="lk" data-go="ano/${b.getFullYear()}">${b.getFullYear()}</button>` + (now ? '' : ' · <button class="lk" data-go="semana">esta semana</button>');
   } else if (p.kind === 'm') {
     const d = parse(p.key + '-01');
-    title = cap(MESES[d.getMonth()]);
-    sub = d.getFullYear() + (p.key === today().slice(0, 7) ? '' : ' · <button class="lk" data-go="mes">este mês</button>');
+    title = cap(MESES[d.getMonth()]); kick = 'mês';
+    sub = `<button class="lk" data-go="ano/${d.getFullYear()}">${d.getFullYear()}</button>` + (p.key === today().slice(0, 7) ? '' : ' · <button class="lk" data-go="mes">este mês</button>');
+  } else if (p.kind === 'y') {
+    title = p.key; kick = 'ano';
+    sub = '' + (+p.key === new Date().getFullYear() ? '' : ' · <button class="lk" data-go="ano">este ano</button>');
   } else if (p.kind === 'p') {
     title = p.title || '';
     const book = S.cfg.books.find((b) => b.sheets.includes(p.id));
     sub = book ? `<a class="lk" href="#c/${book.id}">${esc(book.name)}</a>` : '';
   } else {
-    title = 'Modelo ' + { dia: 'do dia', semana: 'da semana', mes: 'do mês' }[p.key];
-    sub = 'Toda página nova começa assim. As que já existem não mudam.';
+    title = 'Modelo ' + { dia: 'do dia', semana: 'da semana', mes: 'do mês', ano: 'do ano' }[p.key];
+    sub = 'Vale a partir ' + { dia: 'de hoje', semana: 'desta semana', mes: 'deste mês', ano: 'deste ano' }[p.key] + '. O que já passou continua como estava.';
   }
   const ts = p.kind === 'p' ? p.ts || 'm' : S.cfg.ts || 'm';
-  const tf = (p.kind === 'p' ? p.tf : S.cfg.tf) === 'serif' ? ' serif' : '';
+  const tf = ((p.kind === 'p' ? p.tf : S.cfg.tf) || 'serif') === 'serif' ? ' serif' : '';
   const showT = p.kind !== 'p' || p.showTitle !== false;
   let h1 = '';
   if (p.kind === 'p' && editing) h1 = `<input class="h1in ts-${ts}${tf}" data-ptitle value="${esc(p.title)}" placeholder="Título da folha" aria-label="Título da folha">`;
   else if (showT && title) h1 = `<h1 class="ts-${ts}${tf}">${esc(title)}</h1>`;
   const showSub = sub && (showT || editing || p.kind !== 'p');
   const head = `<header class="ph${!h1 && !showSub ? ' bare' : ''}">
-    <div class="pht">${h1}${showSub ? `<p class="sub">${sub}</p>` : ''}</div>
+    <div class="pht">${kick && showT ? `<p class="kick">${kick}</p>` : ''}${h1}${showSub ? `<p class="sub">${sub}</p>` : ''}</div>
     <div class="pha">${nav ? `<button class="ib" data-nav="-1" aria-label="Anterior">${ICON.l}</button><button class="ib" data-nav="1" aria-label="Próximo">${ICON.r}</button>` : ''}
     <button class="ib edit${editing ? ' on' : ''}" data-edit aria-label="${editing ? 'Pronto' : 'Editar'}" title="${editing ? 'Pronto' : 'Editar'}">${editing ? ICON.ok : ICON.pen}</button></div></header>`;
   const tiles = p.tiles.map((t) => tileHTML(t, p)).join('');
@@ -220,7 +260,7 @@ function editBar(p) {
     <p class="lab">Título da página</p>
     <div class="chips">${p.kind === 'p' ? `<button data-pshow aria-pressed="${p.showTitle !== false}">${p.showTitle !== false ? 'Mostrando' : 'Escondido'}</button>` : ''}
       ${['p', 'm', 'g'].map((s) => `<button data-pts="${s}" aria-pressed="${ts === s}">${{ p: 'Pequeno', m: 'Médio', g: 'Grande' }[s]}</button>`).join('')}
-      ${['sans', 'serif'].map((f) => `<button data-ptf="${f}" aria-pressed="${((p.kind === 'p' ? p.tf : S.cfg.tf) || 'sans') === f}"${f === 'serif' ? ' class="serif"' : ''}>${f === 'serif' ? 'Serifada' : 'Normal'}</button>`).join('')}</div>
+      ${['sans', 'serif'].map((f) => `<button data-ptf="${f}" aria-pressed="${((p.kind === 'p' ? p.tf : S.cfg.tf) || 'serif') === f}"${f === 'serif' ? ' class="serif"' : ''}>${f === 'serif' ? 'Serifada' : 'Normal'}</button>`).join('')}</div>
     <p class="lab">Página</p>
     <div class="chips">
       ${homeKey && p.kind !== 't' ? (S.cfg.home === homeKey ? '<span class="tag">É a página inicial</span>' : `<button data-home="${homeKey}">Abrir o app aqui</button>`) : ''}
@@ -230,7 +270,10 @@ function editBar(p) {
     </div></div>`;
 }
 
-function tileHTML(t, p) {
+function tileHTML(lt, lp) {
+  const S2 = src(lt), t0 = S2 ? S2.t : lt, p = S2 ? S2.p : lp;
+  // a grade ligada usa o conteúdo da original, mas tamanho e título próprios
+  const t = S2 ? { ...t0, id: lt.id, w: lt.w, h: lt.h, ov: lt.ov, title: lt.title || t0.title, showTitle: lt.showTitle, tsz: lt.tsz, tf: lt.tf, tb: lt.tb, ti: lt.ti, tc: lt.tc, items: t0.items, link: lt.link } : lt;
   const w = [2, 3, 4, 6].includes(t.w) ? t.w : 6, h = +t.h || 0;
   const title = t.showTitle && t.title ? `<h2 class="tt ts-${t.tsz || 'm'}${t.tf === 'serif' ? ' serif' : ''}" style="${styleOf(t.tb, t.ti, t.tc)}">${esc(t.title)}</h2>` : '';
   let body = '';
@@ -241,6 +284,9 @@ function tileHTML(t, p) {
   else if (t.type === 'habitos') body = habitsHTML(t, p);
   else if (t.type === 'relogio') body = clockHTML(t);
   else if (t.type === 'contagem') body = countHTML(t);
+  else if (t.type === 'contador') body = counterHTML(t, p);
+  if (lt.link && !S2) body = `<p class="muted">A grade ligada foi apagada. ${editing ? 'Toque em ⋯ para desligar.' : ''}</p>`;
+  if (S2 && editing) body = `<button class="lk linkb" data-golink>ligada a: ${esc(linkLabel(S2.p, S2.t))} ›</button>` + body;
   const ov = h ? (t.ov || 'rola') : 'cresce';
   const zoomed = ZOOM === t.id;
   return `<section class="tile ty-${t.type}${h ? ' fixh ov-' + ov : ''}${editing ? ' ed' : ''}${zoomed ? ' zoomed' : ''}" data-tile="${t.id}" style="--w:${w};${h ? `--h:${h};` : ''}">
@@ -249,8 +295,11 @@ function tileHTML(t, p) {
 
 const CHECK = (on) => `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="4.5" y="4.5" width="15" height="15" rx="3.5" fill="${on ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="1.5"/>${on ? '<path d="M8.2 12.3l2.6 2.6 5-5.4" fill="none" style="stroke:var(--paper)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>' : ''}</svg>`;
 const BULLET = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="2.6" fill="currentColor"/></svg>';
+/** Símbolo como aparece: fixos ficam sempre vazados ou sempre preenchidos. */
+const filledOf = (it) => { const f = catOf(it.cat).fix; return f ? f === 'cheio' : !!it.done; };
 function marker(t, it, i) {
   const ls = t.ls || 'simbolos', k = catOf(it?.cat ?? t.addCat);
+  if (ls === 'simbolos' && it && k.fix) return svg(k.shape, k.color, k.fix === 'cheio', 18);
   if (ls === 'check') return CHECK(!!it?.done);
   if (ls === 'bullets') return BULLET;
   if (ls === 'numeros') return `<span class="num">${i + 1}.</span>`;
@@ -291,7 +340,7 @@ function listHTML(t, p) {
     const strike = ls === 'simbolos' ? k.strike : t.lstrike !== false;
     const st = ls === 'simbolos' ? styleOf(k.b, k.i, k.tcol ? k.color : '') : '';
     return `<li class="it${it.done ? ' done' : ''}${it.done && strike ? ' strike' : ''}${ls !== 'simbolos' && it.done && !strike ? ' dim' : ''}" data-item="${it.id}">
-      <button class="sym ls-${ls}" data-toggle aria-label="${it.done ? 'Desmarcar' : 'Concluir'}: ${esc(it.text)}">${marker(t, it, i)}</button>
+      ${ls === 'simbolos' && k.fix ? `<button class="sym ls-${ls} fixed" data-open aria-label="${esc(k.name)}: ${esc(it.text)}">${marker(t, it, i)}</button>` : `<button class="sym ls-${ls}" data-toggle aria-label="${it.done ? 'Desmarcar' : 'Concluir'}: ${esc(it.text)}">${marker(t, it, i)}</button>`}
       <button class="tx" data-open style="${st}">${esc(it.text)}${it.due && t.showDue !== false ? `<span class="due${!it.done && it.due < today() ? ' late' : ''}">${fmtShort(it.due)}</span>` : ''}</button></li>`;
   }).join('');
   const ph = !t.showTitle && t.title && !t.items.length ? t.title : 'Adicionar…';
@@ -310,7 +359,7 @@ function monthHTML(t, p) {
   for (let d = 1; d <= n; d++) {
     const k = ymd(new Date(first.getFullYear(), first.getMonth(), d, 12));
     const its = dayItems(k);
-    const dots = its.slice(0, 4).map(({ it }) => { const c = catOf(it.cat); return svg(c.shape, c.color, it.done, 8); }).join('') + (its.length > 4 ? '<i>+</i>' : '');
+    const dots = its.slice(0, 4).map(({ it }) => { const c = catOf(it.cat); return svg(c.shape, c.color, filledOf(it), 8); }).join('') + (its.length > 4 ? '<i>+</i>' : '');
     cells += `<button class="cd${its.length ? ' has' : ''}${k === td ? ' now' : ''}${p.kind === 'd' && k === p.key ? ' sel' : ''}" data-go="dia/${k}" aria-label="${d} de ${MESES[first.getMonth()]}"><b>${d}</b><span class="dots">${dots}</span></button>`;
   }
   const yr = first.getFullYear() !== new Date().getFullYear() ? ' ' + first.getFullYear() : '';
@@ -323,7 +372,7 @@ function weekHTML(t, p) {
   let rows = '';
   for (let i = 0; i < 7; i++) {
     const d = addDays(a, i), k = ymd(d);
-    const its = dayItems(k).map(({ t: lt, it }) => { const c = catOf(it.cat); return `<li class="${it.done ? 'done' : ''}${it.done && c.strike ? ' strike' : ''}"><button class="sym xs" data-wtog="${k}|${lt.id}|${it.id}" aria-label="Concluir ${esc(it.text)}">${svg(c.shape, c.color, it.done, 14)}</button><span>${esc(it.text)}</span></li>`; }).join('');
+    const its = dayItems(k).map(({ t: lt, it }) => { const c = catOf(it.cat); return `<li class="${it.done ? 'done' : ''}${it.done && c.strike ? ' strike' : ''}"><button class="sym xs" data-wtog="${k}|${lt.id}|${it.id}" aria-label="Concluir ${esc(it.text)}">${svg(c.shape, c.color, filledOf(it), 14)}</button><span>${esc(it.text)}</span></li>`; }).join('');
     rows += `<div class="wd${k === td ? ' now' : ''}"><button class="wl" data-go="dia/${k}"><span>${DIAS3[d.getDay()]}</span><b>${d.getDate()}</b></button>
       <div class="wc"><ul>${its}</ul>${WADD === k ? `<input class="addin" data-waddin="${k}" placeholder="Adicionar em ${DIAS[d.getDay()]}…" enterkeyhint="enter" autocomplete="off">` : ''}</div>
       <button class="ib sm wadd" data-wadd="${k}" aria-label="Adicionar em ${DIAS[d.getDay()]}">+</button></div>`;
@@ -360,6 +409,25 @@ function habitsHTML(t, p) {
 }
 
 // ---------------- widgets ----------------
+/** Chave do período do contador: total, por dia, semana ou mês (pela data da página). */
+function cntKey(per, d) {
+  if (per === 'dia') return ymd(d);
+  if (per === 'semana') return 'w' + ymd(weekStartOf(d));
+  if (per === 'mes') return 'm' + ymd(d).slice(0, 7);
+  return 'all';
+}
+function counterHTML(t, p) {
+  const per = t.cper || 'sempre', key = cntKey(per, ctxDate(p));
+  const cs = (t.counters || []).map((id) => (S.cfg.counters || []).find((c) => c.id === id)).filter(Boolean);
+  if (!cs.length) return `<p class="muted">Nenhum contador nesta grade. ${editing ? 'Toque em ⋯ para escolher.' : 'Toque no lápis para escolher.'}</p>`;
+  const lbl = { sempre: '', dia: 'hoje', semana: 'nesta semana', mes: 'neste mês' }[per];
+  return `<div class="cnts">${cs.map((c) => {
+    const n = S.marks.c?.[c.id]?.[key] || 0, goal = +c.goal || 0;
+    return `<div class="cn"><div class="cnh">${svg(c.shape, c.color, goal ? n >= goal : n > 0, 14)}<span>${esc(c.name)}</span></div>
+      <div class="cnr"><button class="ib sm cnb" data-cnt="${c.id}|-1" aria-label="Menos um">−</button><b>${n}</b><button class="ib sm cnb" data-cnt="${c.id}|1" aria-label="Mais um">+</button></div>
+      <small>${goal ? `de ${goal}` : ''}${goal && lbl ? ' ' : ''}${lbl}</small></div>`;
+  }).join('')}</div>`;
+}
 function clockHTML(t) {
   if (t.clk === 'digital') return `<div class="clk dig" data-clock data-sec="${t.sec ? 1 : 0}"><b class="ct"></b><span class="cdt"></span></div>`;
   let ticks = '';
@@ -414,7 +482,7 @@ function casaHTML() {
     <div class="sortrow"><span class="sorts">${[['recente', 'mexidos por último'], ['alfa', 'A–Z']].map(([v, l]) => `<button class="lk${mode === v ? ' on' : ''}" data-bsort="${v}" aria-pressed="${mode === v}">${l}</button>`).join('')}</span>
       <span class="sorts" aria-label="Cadernos por linha">${[2, 3, 4].map((n) => `<button class="lk${cols === n ? ' on' : ''}" data-bcols="${n}" aria-pressed="${cols === n}" aria-label="${n} por linha">${n}</button>`).join('')}<span class="muted">por linha</span></span></div>
     <div class="lib bc${cols}">${books}<button class="bk" data-newbook><span class="cover new"><span>+</span></span><b>Novo caderno</b><span>&nbsp;</span></button></div>
-    <div class="quick"><a href="#dia">Hoje</a><a href="#semana">Esta semana</a><a href="#mes">Este mês</a></div>${loginHint()}`;
+    <div class="quick"><a href="#dia">Hoje</a><a href="#semana">Esta semana</a><a href="#mes">Este mês</a><a href="#ano">Este ano</a></div>${loginHint()}`;
 }
 function bookHTML(b) {
   const sheets = liveSheets(b);
@@ -427,15 +495,18 @@ function bookHTML(b) {
 
 // ---------------- ajustes ----------------
 const STATUS = { local: 'Só neste aparelho', conectando: 'Conectando…', sincronizando: 'Sincronizando…', salvando: 'Salvando…', ok: 'Tudo salvo na conta', offline: 'Sem internet — salvo no aparelho', erro: 'Erro ao sincronizar' };
+const listOf = (kind) => (kind === 'cats' ? S.cfg.cats : kind === 'counters' ? (S.cfg.counters ||= []) : S.cfg.habits);
 function editorRows(kind) {
-  const list = kind === 'cats' ? S.cfg.cats : S.cfg.habits;
+  const list = listOf(kind);
   return list.map((c) => `<div class="er" data-er="${kind}|${c.id}">
     <button class="sym" data-ershape aria-label="Trocar símbolo">${svg(c.shape, c.color, false, 22)}</button>
     <span class="pv" aria-hidden="true">${svg(c.shape, c.color, true, 22)}</span>
     <input data-ername value="${esc(c.name)}" aria-label="Nome">
     <button class="swb" data-ercolor style="background:${safeColor(c.color)}" aria-label="Cor"></button>
+    ${kind === 'counters' ? `<label class="sc">meta<input data-ergoal value="${esc(c.goal || '')}" inputmode="numeric" placeholder="—" aria-label="Meta"></label>` : ''}
     ${kind === 'cats' ? `<label class="sc" title="Atalho: escreva /atalho e espaço numa lista">/<input data-ershort value="${esc(c.short || '')}" placeholder="atalho" maxlength="12" autocapitalize="off" autocomplete="off" spellcheck="false" aria-label="Atalho"></label>` : ''}
     <button class="ib sm" data-erdel aria-label="Apagar">×</button>
+    ${kind === 'cats' ? `<div class="ckr"><span class="muted">Ao tocar no símbolo:</span><select data-erfix aria-label="Comportamento">${[['', 'concluir (vazado → preenchido)'], ['vazio', 'nada: sempre vazado'], ['cheio', 'nada: sempre preenchido']].map(([v, l]) => `<option value="${v}"${(c.fix || '') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>` : ''}
     ${kind === 'cats' ? `<div class="ckr"><span class="muted">Quando escrito:</span>${[['strike', 'riscar ao concluir'], ['tcol', 'texto na cor'], ['b', 'negrito'], ['i', 'itálico']].map(([f, l]) => `<label class="ck"><input type="checkbox" data-erflag="${f}" ${c[f] ? 'checked' : ''}> ${l}</label>`).join('')}</div>` : ''}</div>`).join('');
 }
 function rulesHTML(c) {
@@ -482,12 +553,14 @@ function notionHTML() {
   return `<section class="set"><h2>Notion</h2>
     <p class="muted">Grades ficam só no app até você ligar uma a um banco (lápis › ⋯ da grade › Notion). Ligada, tudo que entra nela vai para lá automaticamente; se preferir, troque o banco para "só quando eu mandar" e use "Enviar…". Como montar o conector: NOTION.md.</p>
     <label class="f">Endereço do conector<input data-nf="url" value="${esc(n.url || '')}" placeholder="https://ponto-notion.seu-nome.workers.dev" inputmode="url"></label>
-    <label class="f">Chave do conector<input data-nf="key" value="${esc(n.key || '')}" type="password" autocomplete="off"></label>
-    <div class="chips"><button data-ntest>Testar conexão</button></div>
+    ${n.token ? `<p>Conta do Notion conectada${n.workspace ? `: <b>${esc(n.workspace)}</b>` : ''}</p><div class="chips"><button data-ntest>Testar</button><button data-noauth>Trocar páginas que o Ponto vê</button><button class="lk danger" data-nout>desconectar conta</button></div>`
+      : `<div class="chips"><button class="btn prim" data-noauth>Conectar com o Notion</button></div>
+      <details class="help"><summary>Ou usar um token próprio</summary><label class="f">Chave do conector (PONTO_KEY)<input data-nf="key" value="${esc(n.key || '')}" type="password" autocomplete="off"></label><div class="chips"><button data-ntest>Testar conexão</button></div></details>`}
     ${list}
-    <p class="lab">Conectar ${cs.length ? 'outro' : 'um'} banco</p>
-    <label class="f">Link do banco do Notion (ou de uma página, para criar um banco novo dentro dela)<input id="nparent" placeholder="https://www.notion.so/…"></label>
-    <div class="chips"><button data-nuse>Usar este banco</button><button data-ncreate>Criar banco novo nesta página</button></div>
+    ${NT.linked() ? `<p class="lab">Conectar ${cs.length ? 'outro' : 'um'} banco</p>
+    ${n.token ? `<div class="chips"><button data-nlist>Escolher entre meus bancos…</button></div>` : ''}` : ''}
+    ${NT.linked() ? `<label class="f">${n.token ? 'Ou cole o link' : 'Link'} do banco do Notion (ou de uma página, para criar um banco novo dentro dela)<input id="nparent" placeholder="https://www.notion.so/…"></label>
+    <div class="chips"><button data-nuse>Usar este banco</button><button data-ncreate>Criar banco novo nesta página</button></div>` : ''}
     <p class="msg" id="nmsg">${NT.N.pending ? NT.N.pending + ' na fila para o Notion. ' : ''}${esc(NT.N.error)}</p></section>`;
 }
 const OPEN_RULES = new Set();
@@ -512,8 +585,9 @@ function settingsHTML() {
   <section class="set"><h2>Ao abrir o app</h2><select data-home aria-label="Página inicial">${homeOpts.map(([v, l]) => `<option value="${esc(v)}"${S.cfg.home === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></section>
   <section class="set"><h2>Símbolos</h2><p class="muted">Vazado é a fazer; preenchido é feito. Toque no símbolo ou na cor para trocar.</p>${editorRows('cats')}<button class="lk" data-newcat>+ novo símbolo</button></section>
   <section class="set"><h2>Hábitos</h2>${editorRows('habits')}<button class="lk" data-newhab>+ novo hábito</button></section>
+  <section class="set"><h2>Contadores</h2><p class="muted">Para contar quantas vezes você fez algo. Coloque numa grade do tipo Contador.</p>${editorRows('counters')}<button class="lk" data-newcnt>+ novo contador</button></section>
   <section class="set"><h2>Propriedades das tarefas</h2><p class="muted">Sempre existem: prazo, criada em, concluída em e notas. Crie outras aqui.</p>${props}<button class="lk" data-newprop>+ nova propriedade</button></section>
-  <section class="set"><h2>Modelos</h2><div class="chips"><a class="btn" href="#modelo/dia">Dia</a><a class="btn" href="#modelo/semana">Semana</a><a class="btn" href="#modelo/mes">Mês</a></div>
+  <section class="set"><h2>Modelos</h2><div class="chips"><a class="btn" href="#modelo/dia">Dia</a><a class="btn" href="#modelo/semana">Semana</a><a class="btn" href="#modelo/mes">Mês</a><a class="btn" href="#modelo/ano">Ano</a></div><p class="muted">Mudar um modelo vale do período atual para frente; dias, semanas, meses e anos que já passaram ficam como estavam.</p>
     <p class="lab">Semana começa no</p><div class="chips"><button data-ws="0" aria-pressed="${!S.cfg.weekStart}">Domingo</button><button data-ws="1" aria-pressed="${S.cfg.weekStart === 1}">Segunda</button></div></section>
   ${notionHTML()}
   <section class="set"><h2>Cópia de segurança</h2><div class="chips"><button data-export>Baixar cópia (.json)</button><label class="btn">Restaurar cópia<input type="file" accept="application/json,.json" data-import hidden></label></div></section>
@@ -548,6 +622,28 @@ function closeSheet() {
 const seg = (attr, cur, opts) => `<div class="seg">${opts.map(([v, l]) => `<button data-${attr}="${v}" aria-pressed="${String(cur) === String(v)}">${l}</button>`).join('')}</div>`;
 const swatches = (key, curV) => `<div class="sws"><button class="sw none" data-col="${key}|" aria-pressed="${!curV}" aria-label="Padrão"></button>${COLORS.map(([c, n]) => `<button class="sw" style="background:${c}" data-col="${key}|${c}" aria-pressed="${curV === c}" aria-label="${n}"></button>`).join('')}</div>`;
 
+const TYPE_NAME = { lista: 'lista', texto: 'texto', mes: 'mês', semana: 'semana', habitos: 'hábitos', contador: 'contador', relogio: 'relógio', contagem: 'contagem' };
+function pageName(p) {
+  if (p.kind === 'p') { const b = S.cfg.books.find((x) => x.sheets.includes(p.id)); return (b ? b.name + ' › ' : '') + (p.title || 'Sem título'); }
+  if (p.kind === 'd') { const d = parse(p.key); return `Dia ${d.getDate()}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`; }
+  if (p.kind === 'w') { const d = parse(p.key); return `Semana de ${d.getDate()}/${pad(d.getMonth() + 1)}`; }
+  if (p.kind === 'm') { const d = parse(p.key + '-01'); return cap(MESES[d.getMonth()]) + ' ' + d.getFullYear(); }
+  return p.id;
+}
+const linkLabel = (p, t) => `${pageName(p)} › ${t.title || TYPE_NAME[t.type] || 'grade'}`;
+/** Grades de outras páginas que podem ser ligadas (folhas primeiro, depois dias/semanas/meses mais recentes). */
+function linkOptions(p, t) {
+  const order = { p: 0, d: 1, w: 2, m: 3 };
+  const pages = Object.values(S.pages).filter((x) => x && !x.del && x.tiles && order[x.kind] != null && x.id !== p.id)
+    .sort((a, b) => order[a.kind] - order[b.kind] || (a.kind === 'p' ? pageName(a).localeCompare(pageName(b), 'pt-BR') : (b.key || '').localeCompare(a.key || '')))
+    .slice(0, 120);
+  const cur2 = t.link ? t.link.pg + '|' + t.link.tile : '';
+  return pages.map((pg) => {
+    const opts = pg.tiles.filter((x) => !x.link && ['lista', 'texto', 'contador', 'habitos'].includes(x.type))
+      .map((x) => `<option value="${esc(pg.id + '|' + x.id)}"${cur2 === pg.id + '|' + x.id ? ' selected' : ''}>${esc((x.title || TYPE_NAME[x.type]) + ' (' + TYPE_NAME[x.type] + ')')}</option>`).join('');
+    return opts ? `<optgroup label="${esc(pageName(pg))}">${opts}</optgroup>` : '';
+  }).join('');
+}
 function tileSheet(tid) {
   const p = cur, t = findTile(p, tid);
   if (!t) return;
@@ -555,8 +651,14 @@ function tileSheet(tid) {
     <label class="f">Título ou pergunta<input data-ttl value="${esc(t.title)}" placeholder="Ex.: Pelo que sou grata hoje?"></label>
     <div class="row">${seg('show', t.showTitle ? 1 : 0, [[1, 'Mostrar título'], [0, 'Sem título']])}</div>
     ${t.showTitle ? `<div class="row">${seg('tf', t.tf || 'sans', [['sans', 'Normal'], ['serif', '<span class="serif">Serifada</span>']])}</div><div class="row">${seg('tsz', t.tsz || 'm', [['p', 'P'], ['m', 'M'], ['g', 'G']])}<div class="seg"><button data-fmt="tb" aria-pressed="${!!t.tb}"><b>N</b></button><button data-fmt="ti" aria-pressed="${!!t.ti}"><i>I</i></button></div></div>${swatches('tc', t.tc)}` : '<p class="muted">Sem título a grade começa direto no conteúdo. O texto acima vira a dica do campo.</p>'}
-    <p class="lab">Tipo</p>${seg('type', t.type, [['lista', 'Lista'], ['texto', 'Texto'], ['mes', 'Mês'], ['semana', 'Semana'], ['habitos', 'Hábitos'], ['relogio', 'Relógio'], ['contagem', 'Contagem']])}
-    ${t.type === 'lista' ? `<p class="lab">Estilo da lista</p>${seg('ls', t.ls || 'simbolos', [['simbolos', 'Símbolos'], ['check', 'Caixinha'], ['bullets', 'Marcadores'], ['numeros', 'Números']])}
+    <p class="lab">Ligar a uma grade de outra página</p>
+    <select data-tlink aria-label="Grade ligada"><option value="">Não ligada (conteúdo próprio)</option>${linkOptions(p, t)}</select>
+    <p class="muted">${t.link ? 'Esta grade mostra e edita o conteúdo da original: o que mudar aqui muda lá. Tamanho e título continuam desta página.' : 'Ligada, ela mostra a mesma lista, texto ou contador de outra página, e tudo que você muda vale para as duas.'}</p>
+    ${t.link ? '' : `<p class="lab">Tipo</p>${seg('type', t.type, [['lista', 'Lista'], ['texto', 'Texto'], ['mes', 'Mês'], ['semana', 'Semana'], ['habitos', 'Hábitos'], ['contador', 'Contador'], ['relogio', 'Relógio'], ['contagem', 'Contagem']])}`}
+    ${t.type === 'contador' && !t.link ? `<p class="lab">Contar</p>${seg('cper', t.cper || 'sempre', [['sempre', 'No total'], ['dia', 'Por dia'], ['semana', 'Por semana'], ['mes', 'Por mês']])}
+      <p class="lab">Contadores nesta grade</p><div class="chips">${(S.cfg.counters || []).map((c) => `<button data-cntt="${c.id}" aria-pressed="${(t.counters || []).includes(c.id)}">${svg(c.shape, c.color, (t.counters || []).includes(c.id), 14)} ${esc(c.name)}</button>`).join('')}</div>
+      <div class="row"><input class="grow" data-nc placeholder="Novo contador (ex.: copos de água)" aria-label="Novo contador"><input data-ncg inputmode="numeric" placeholder="meta" aria-label="Meta" style="width:80px;flex:none"><button class="btn" data-newc>Criar</button></div>` : ''}
+    ${t.type === 'lista' && !t.link ? `<p class="lab">Estilo da lista</p>${seg('ls', t.ls || 'simbolos', [['simbolos', 'Símbolos'], ['check', 'Caixinha'], ['bullets', 'Marcadores'], ['numeros', 'Números']])}
       <div class="row">${seg('sdue', t.showDue === false ? 0 : 1, [[1, 'Prazo ao lado'], [0, 'Sem prazo ao lado']])}</div>
       ${(t.ls || 'simbolos') !== 'simbolos' ? `<div class="row">${seg('lstrike', t.lstrike === false ? 0 : 1, [[1, 'Riscar ao concluir'], [0, 'Não riscar']])}</div>` : '<p class="muted">Cada símbolo segue o que está em Ajustes › Símbolos.</p>'}
       <details class="help"${t.flt || t.sort ? ' open' : ''}><summary>Filtro e ordem</summary>
@@ -592,6 +694,7 @@ function tileSheet(tid) {
         if (t.type === 'lista') t.items ||= [];
         if (t.type === 'texto' && t.text == null) t.text = '';
         if (t.type === 'habitos') { t.habits ||= S.cfg.habits.map((h) => h.id); t.period ||= 'mes'; }
+        if (t.type === 'contador') { t.counters ||= (S.cfg.counters || []).map((c) => c.id); t.cper ||= 'sempre'; }
       } else if (d.w) t.w = +d.w;
       else if (d.h) t.h = +d.h;
       else if (d.ov) t.ov = d.ov;
@@ -610,6 +713,15 @@ function tileSheet(tid) {
       else if (d.lstrike) t.lstrike = d.lstrike === '1';
       else if (d.clk) t.clk = d.clk;
       else if (d.sec) t.sec = d.sec === '1';
+      else if (d.cper) t.cper = d.cper;
+      else if (d.cntt) { t.counters ||= []; const i = t.counters.indexOf(d.cntt); i >= 0 ? t.counters.splice(i, 1) : t.counters.push(d.cntt); }
+      else if ('newc' in d) {
+        const inp = $('[data-nc]', SHEET.bg), name = inp.value.trim();
+        if (!name) return inp.focus();
+        const i = (S.cfg.counters ||= []).length;
+        const c = { id: 'k-' + uid(), name, shape: SHAPES[(i * 5 + 2) % SHAPES.length][0], color: COLORS[(i * 3 + 4) % COLORS.length][0], goal: ($('[data-ncg]', SHEET.bg).value || '').replace(/\D/g, '') };
+        S.cfg.counters.push(c); saveCfg(); (t.counters ||= []).push(c.id);
+      }
       else if (d.show) t.showTitle = d.show === '1';
       else if (d.fmt) t[d.fmt] = !t[d.fmt];
       else if (d.col) { const [k, v] = d.col.split('|'); t[k] = v; }
@@ -639,6 +751,12 @@ function tileSheet(tid) {
       else if (e.target.matches('[data-fq]')) { (t.flt ||= {}).q = e.target.value; commitSoon(p); renderSoon(); }
     },
     change(e, redraw) {
+      if (e.target.matches('[data-tlink]')) {
+        const v = e.target.value;
+        if (!v) { const s2 = src(t); if (s2 && confirm('Desligar? Esta grade fica com uma cópia do conteúdo atual.')) { const c = clone(s2.t); Object.assign(t, { type: c.type, items: (c.items || []).map((x) => ({ ...x, id: uid(), nid: '' })), text: c.text, counters: c.counters, cper: c.cper, habits: c.habits, period: c.period, ls: c.ls }); } delete t.link; }
+        else { const [pg, tile2] = v.split('|'); t.link = { pg, tile: tile2 }; const s2 = src(t); if (s2) { t.type = s2.t.type; if (!t.title) t.title = s2.t.title; } }
+        commit(p); render(); redraw(); return;
+      }
       if (e.target.matches('[data-tndb]')) {
         t.ndb = e.target.value; commit(p);
         const c = NT.connFor(t);
@@ -664,7 +782,7 @@ function itemSheet(p, tid, iid) {
   };
   const draw = () => {
     const k = catOf(it.cat);
-    return `<div class="shh"><button class="sym big" data-done aria-label="${it.done ? 'Desmarcar' : 'Concluir'}">${svg(k.shape, k.color, it.done, 26)}</button><button class="lk" data-close>pronto</button></div>
+    return `<div class="shh">${k.fix ? `<span class="sym big">${svg(k.shape, k.color, k.fix === 'cheio', 26)}</span>` : `<button class="sym big" data-done aria-label="${it.done ? 'Desmarcar' : 'Concluir'}">${svg(k.shape, k.color, it.done, 26)}</button>`}<button class="lk" data-close>pronto</button></div>
     <textarea class="ta big" data-itext rows="1" aria-label="Texto">${esc(it.text)}</textarea>
     <div class="chips cats">${S.cfg.cats.map((c) => `<button data-icat="${c.id}" aria-pressed="${c.id === it.cat}">${svg(c.shape, c.color, false, 16)} ${esc(c.name)}</button>`).join('')}</div>
     <div class="props">
@@ -793,16 +911,49 @@ function coverSheet(b) {
   });
 }
 
+// ---------------- escolher banco da conta ----------------
+async function sourcesSheet() {
+  let list = null, msg = 'Carregando seus bancos…', q = '';
+  const draw = () => `<div class="shh"><h3>Seus bancos do Notion</h3><button class="lk" data-close>fechar</button></div>
+    <input data-sq value="${esc(q)}" placeholder="Procurar" aria-label="Procurar banco" style="width:100%">
+    <p class="muted">${esc(msg)}</p>
+    <div class="srcs">${(list || []).filter((x) => !q || x.name.toLowerCase().includes(q.toLowerCase())).map((x, i) => `<button data-src="${i}" ${NT.conns().some((c) => c.ds === x.ds) ? 'disabled' : ''}>${esc(x.name)}${NT.conns().some((c) => c.ds === x.ds) ? ' <span class="muted">· já conectado</span>' : ''}</button>`).join('')}</div>
+    <p class="muted">Não aparece? Use "Trocar páginas que o Ponto vê" e marque a página do banco.</p>`;
+  openSheet(draw, {
+    async click(e, redraw) {
+      const b = e.target.closest('[data-src]'); if (!b) return;
+      msg = 'Conectando…'; redraw();
+      try { const c = await NT.addSource(list[+b.dataset.src]); msg = `"${c.name}" conectado.`; } catch (err) { msg = 'Erro: ' + err.message; }
+      redraw();
+    },
+    input(e) { if ('sq' in e.target.dataset) { q = e.target.value; const box = SHEET.bg.querySelector('.srcs'); const tmp = document.createElement('div'); tmp.innerHTML = draw(); box.innerHTML = tmp.querySelector('.srcs').innerHTML; } },
+  });
+  try { list = await NT.listSources(); msg = list.length ? 'Toque num banco para conectar.' : 'Nenhum banco compartilhado com o Ponto ainda.'; }
+  catch (err) { msg = 'Erro: ' + err.message; }
+  if (SHEET) { const sh = SHEET.bg.querySelector('.sheet'); sh.innerHTML = draw(); }
+}
+// volta do login do Notion
+addEventListener('message', (e) => {
+  if (e.data?.type !== 'ponto-notion') return;
+  try { if (new URL(NT.base()).origin !== e.origin) return; } catch (err) { return; }
+  if (e.data.error) return toast('Notion: ' + e.data.error);
+  if (NT.receiveAccount(e.data)) { toast('Notion conectado'); render(); }
+});
+if (location.hash.startsWith('#notion=')) {
+  try { const d = JSON.parse(decodeURIComponent(location.hash.slice(8))); if (NT.receiveAccount(d)) setTimeout(() => toast('Notion conectado'), 300); } catch (e) {}
+  history.replaceState(null, '', location.pathname + '#ajustes');
+}
+
 // ---------------- atalhos: /atalho + espaço ----------------
 const shortOf = (code) => S.cfg.cats.find((c) => c.short && c.short.toLowerCase() === code.toLowerCase());
-function slash(el, t) {
+function slash(el, t, sp = cur) {
   const box = el.closest('.tb')?.querySelector('.slash');
   const m = el.value.match(/(^|\s)\/([^\s/]+)\s$/);
   if (m) {
     const c = shortOf(m[2]);
     if (c) {
       el.value = el.value.slice(0, m.index + m[1].length);
-      if ('waddin' in el.dataset) WCAT = c.id; else { t.addCat = c.id; commitSoon(); const b = el.parentElement.querySelector('[data-addcat]'); if (b) b.innerHTML = svg(c.shape, c.color, false, 18); }
+      if ('waddin' in el.dataset) WCAT = c.id; else { t.addCat = c.id; commitSoon(sp); const b = el.parentElement.querySelector('[data-addcat]'); if (b) b.innerHTML = svg(c.shape, c.color, false, 18); }
       if (box) box.hidden = true;
       return;
     }
@@ -857,10 +1008,11 @@ view.addEventListener('click', async (e) => {
   const b = e.target.closest('button,[data-go]');
   if (!b) return;
   const d = b.dataset;
-  const tEl = b.closest('[data-tile]'), t = tEl && cur ? findTile(cur, tEl.dataset.tile) : null;
-  const itEl = b.closest('[data-item]'), it = itEl && t ? t.items.find((x) => x.id === itEl.dataset.item) : null;
+  const tEl = b.closest('[data-tile]'), lt = tEl && cur ? findTile(cur, tEl.dataset.tile) : null;
+  const L = lt ? tgt(cur, lt) : null, t = L?.t || null;
+  const itEl = b.closest('[data-item]'), it = itEl && t?.items ? t.items.find((x) => x.id === itEl.dataset.item) : null;
 
-  if (d.go) { const [k, v] = d.go.split('/'); go(k + (v ? '/' + v : '')); return; }
+  if (d.go) { go(d.go); return; }
   if ('edit' in d) { editing = !editing; render(); return; }
   if ('nohint' in d) { sessionStorage.setItem('ponto:nohint', 1); render(); return; }
   if (d.nav) {
@@ -868,40 +1020,49 @@ view.addEventListener('click', async (e) => {
     if (cur.kind === 'd') go('dia/' + ymd(addDays(parse(cur.key), n)));
     else if (cur.kind === 'w') go('semana/' + ymd(addDays(parse(cur.key), 7 * n)));
     else if (cur.kind === 'm') { const x = parse(cur.key + '-01'); go('mes/' + ymd(new Date(x.getFullYear(), x.getMonth() + n, 1, 12)).slice(0, 7)); }
+    else if (cur.kind === 'y') go('ano/' + (+cur.key + n));
     return;
   }
-  if (R.view === 'page') return pageClick(b, d, t, it);
+  if (R.view === 'page') return pageClick(b, d, t, it, L?.p || cur, lt);
   if (R.view === 'casa' || R.view === 'caderno') return booksClick(b, d);
   if (R.view === 'ajustes') return settingsClick(b, d);
 });
 
-function pageClick(b, d, t, it) {
+function pageClick(b, d, t, it, dp = cur, lt = t) {
   const p = cur;
-  if ('tmenu' in d) return tileSheet(t.id);
-  if ('zoom' in d && t) { ZOOM = t.id; document.body.classList.add('zooming'); refreshTile(t.id); return; }
+  if ('tmenu' in d) return tileSheet(lt.id);
+  if ('zoom' in d && t) { ZOOM = lt.id; document.body.classList.add('zooming'); refreshTile(lt.id); return; }
   if ('unzoom' in d) { const id = ZOOM; ZOOM = null; document.body.classList.remove('zooming'); refreshTile(id); return; }
   if (d.slash && t) {
     const el = b.closest('.tb').querySelector('.addin');
     el.value = el.value.replace(/(^|\s)\/([^\s/]*)$/, '$1/' + d.slash + ' ');
-    slash(el, t); el.focus(); return;
+    slash(el, t, dp); el.focus(); return;
   }
-  if ('toggle' in d && it) { setDone(p, t, it, !it.done); refreshTile(t.id); return; }
-  if ('open' in d && it) return itemSheet(p, t.id, it.id);
-  if ('addcat' in d && t) return pop(b, catPop(), (v) => { t.addCat = v; commit(p); refreshTile(t.id); view.querySelector(`[data-tile="${t.id}"] .addin`)?.focus(); });
-  if (d.off && t) { OFF[t.id] = (OFF[t.id] || 0) + +d.off; refreshTile(t.id); return; }
+  if ('toggle' in d && it) { if (catOf(it.cat).fix) return itemSheet(dp, t.id, it.id); setDone(dp, t, it, !it.done); refreshTile(lt.id); return; }
+  if ('open' in d && it) return itemSheet(dp, t.id, it.id);
+  if ('addcat' in d && t) return pop(b, catPop(), (v) => { t.addCat = v; commit(dp); refreshTile(lt.id); view.querySelector(`[data-tile="${lt.id}"] .addin`)?.focus(); });
+  if (d.off && t) { OFF[lt.id] = (OFF[lt.id] || 0) + +d.off; refreshTile(lt.id); return; }
   if (d.hab) {
     const [hid, k] = d.hab.split('|');
     const m = (S.marks.m[hid] ||= {});
     if (m[k]) delete m[k]; else m[k] = 1;
-    saveMarks(); refreshTile(t.id); return;
+    saveMarks(); refreshTile(lt.id); return;
   }
   if (d.wtog) {
     const [k, tid, iid] = d.wtog.split('|');
-    const dp = S.pages['d-' + k], lt = dp && findTile(dp, tid), x = lt?.items.find((i) => i.id === iid);
-    if (x) { setDone(dp, lt, x, !x.done); refreshTile(t.id); }
+    const dp2 = S.pages['d-' + k], lt2 = dp2 && findTile(dp2, tid), x = lt2?.items.find((i) => i.id === iid);
+    if (x && !catOf(x.cat).fix) { setDone(dp2, lt2, x, !x.done); refreshTile(lt.id); }
     return;
   }
-  if (d.wadd) { WADD = WADD === d.wadd ? null : d.wadd; refreshTile(t.id); view.querySelector(`[data-waddin="${d.wadd}"]`)?.focus(); return; }
+  if (d.wadd) { WADD = WADD === d.wadd ? null : d.wadd; refreshTile(lt.id); view.querySelector(`[data-waddin="${d.wadd}"]`)?.focus(); return; }
+  if (d.cnt) {
+    const [cid, n] = d.cnt.split('|'), key = cntKey(lt.cper || t.cper, ctxDate(dp));
+    const m = ((S.marks.c ||= {})[cid] ||= {});
+    m[key] = Math.max(0, (m[key] || 0) + +n);
+    if (!m[key]) delete m[key];
+    saveMarks(); refreshTile(lt.id); return;
+  }
+  if (d.golink) { const s2 = src(lt); if (s2) go(s2.p.kind === 'p' ? 'f/' + s2.p.id : { d: 'dia/', w: 'semana/', m: 'mes/' }[s2.p.kind] + s2.p.key); return; }
   if (d.addt) {
     const mk = (w, h) => tile('texto', { w, h, title: '' });
     const n = { 1: [[6, 0]], '2x2': Array(4).fill([3, 3]), '2x3': Array(6).fill([3, 3]), '3x2': Array(6).fill([2, 3]) }[d.addt];
@@ -917,11 +1078,11 @@ function pageClick(b, d, t, it) {
   if ('tplsave' in d) {
     const tpl = clone(p.tiles);
     tpl.forEach((x) => { if (x.items) x.items = []; if ('text' in x) x.text = ''; });
-    S.cfg.tpl[TPLK[p.kind]] = tpl; saveCfg(); toast('Modelo atualizado'); return;
+    setTplFrom(TPLK[p.kind], p.key, tpl); toast('Modelo atualizado daqui para frente'); return;
   }
   if ('tplapply' in d) {
     if (!confirm('Trocar as grades desta página pelas do modelo? O que está escrito nela será apagado.')) return;
-    p.tiles = clone(S.cfg.tpl[TPLK[p.kind]] || []); commit(p); render(); return;
+    p.tiles = clone(tplFor(TPLK[p.kind], p.key)); commit(p); render(); return;
   }
   if ('pdel' in d) {
     if (!confirm('Apagar esta folha?')) return;
@@ -1076,7 +1237,7 @@ async function settingsClick(b, d) {
   const er = b.closest('[data-er]');
   if (er) {
     const [kind, id] = er.dataset.er.split('|');
-    const list = kind === 'cats' ? S.cfg.cats : S.cfg.habits, c = list.find((x) => x.id === id);
+    const list = listOf(kind), c = list.find((x) => x.id === id);
     if ('ershape' in d) return pop(b, shapePop(c.color), (v) => { c.shape = v; saveCfg(); render(); });
     if ('ercolor' in d) return pop(b, colorPop(), (v) => { c.color = v; saveCfg(); render(); });
     if ('erdel' in d) {
@@ -1108,6 +1269,7 @@ async function settingsClick(b, d) {
   const pr = b.closest('[data-pr]');
   if (pr && 'prdel' in d) { S.cfg.props = S.cfg.props.filter((x) => x.id !== pr.dataset.pr); saveCfg(); render(); return; }
   if ('newcat' in d) { const i = S.cfg.cats.length; S.cfg.cats.push({ id: uid(), name: 'Novo', shape: SHAPES[(i * 3 + 1) % SHAPES.length][0], color: COLORS[(i * 5) % COLORS.length][0], strike: true }); saveCfg(); render(); view.querySelector('[data-er^="cats"]:last-of-type [data-ername]')?.select(); return; }
+  if ('newcnt' in d) { const i = (S.cfg.counters ||= []).length; S.cfg.counters.push({ id: 'k-' + uid(), name: 'Novo contador', shape: SHAPES[(i * 5 + 2) % SHAPES.length][0], color: COLORS[(i * 3 + 4) % COLORS.length][0], goal: '' }); saveCfg(); render(); return; }
   if ('newhab' in d) { const i = S.cfg.habits.length; S.cfg.habits.push({ id: 'h-' + uid(), name: 'Novo hábito', shape: SHAPES[(i * 3) % SHAPES.length][0], color: COLORS[(i * 5 + 2) % COLORS.length][0] }); saveCfg(); render(); return; }
   if ('newprop' in d) { S.cfg.props.push({ id: uid(), name: 'Nova propriedade', type: 'texto', options: '' }); saveCfg(); NT.queueSchema(); render(); return; }
   if (d.ws) { S.cfg.weekStart = +d.ws; saveCfg(); render(); return; }
@@ -1121,6 +1283,9 @@ async function settingsClick(b, d) {
   }
   if ('reset' in d) { const em = $('#em').value.trim(); if (!em) return msg('Escreva seu e-mail acima.'); try { await resetPassword(em); msg('Enviamos um link para ' + em + '.'); } catch (e) { msg(authMsg(e)); } return; }
   if ('logout' in d) { await signOut(); render(); return; }
+  if ('noauth' in d) { try { NT.connectAccount(); } catch (e) { nmsg(e.message); } return; }
+  if ('nout' in d) { if (confirm('Desconectar a conta do Notion deste app?')) { NT.disconnectAccount(); render(); } return; }
+  if ('nlist' in d) return sourcesSheet();
   if ('ntest' in d) { nmsg('Testando…'); try { await NT.testConnection(); nmsg('Conectado ao Notion ✓'); } catch (e) { nmsg('Não conectou: ' + e.message); } return; }
   if ('ncreate' in d || 'nuse' in d) {
     const link = $('#nparent').value.trim();
@@ -1152,9 +1317,9 @@ function authMsg(e) {
 view.addEventListener('input', (e) => {
   const el = e.target, d = el.dataset;
   if (R.view === 'page') {
-    const tEl = el.closest('[data-tile]'), t = tEl && findTile(cur, tEl.dataset.tile);
-    if ('ta' in d && t) { t.text = el.value; autosize(el); commitSoon(); }
-    else if (('addin' in d || 'waddin' in d) && t) slash(el, t);
+    const tEl = el.closest('[data-tile]'), lt = tEl && findTile(cur, tEl.dataset.tile), L = lt && tgt(cur, lt);
+    if ('ta' in d && L) { L.t.text = el.value; autosize(el); commitSoon(L.p); }
+    else if (('addin' in d || 'waddin' in d) && L) slash(el, L.t, L.p);
     else if ('ptitle' in d) { cur.title = el.value; commitSoon(); }
     return;
   }
@@ -1165,8 +1330,9 @@ view.addEventListener('input', (e) => {
   }
   if (R.view === 'ajustes') {
     const er = el.closest('[data-er]');
+    if (er && 'ergoal' in d) { const [, id] = er.dataset.er.split('|'); (S.cfg.counters || []).find((x) => x.id === id).goal = el.value.replace(/\D/g, ''); cfgSoon(); return; }
     if (er && 'ershort' in d) { const [, id] = er.dataset.er.split('|'); const v = el.value.replace(/[^\p{L}\p{N}_-]/gu, '').toLowerCase(); if (v !== el.value) el.value = v; S.cfg.cats.find((x) => x.id === id).short = v; cfgSoon(); return; }
-    if (er && 'ername' in d) { const [kind, id] = er.dataset.er.split('|'); (kind === 'cats' ? S.cfg.cats : S.cfg.habits).find((x) => x.id === id).name = el.value; cfgSoon(); return; }
+    if (er && 'ername' in d) { const [kind, id] = er.dataset.er.split('|'); listOf(kind).find((x) => x.id === id).name = el.value; cfgSoon(); return; }
     const pr = el.closest('[data-pr]');
     if (pr) {
       const x = S.cfg.props.find((y) => y.id === pr.dataset.pr);
@@ -1200,6 +1366,7 @@ view.addEventListener('change', async (e) => {
   }
   if ('home' in d) { S.cfg.home = el.value; saveCfg(); toast('Página inicial salva'); return; }
   if ('prtype' in d) { const x = S.cfg.props.find((y) => y.id === el.closest('[data-pr]').dataset.pr); x.type = el.value; saveCfg(); NT.queueSchema(); render(); return; }
+  if ('erfix' in d) { const [, id] = el.closest('[data-er]').dataset.er.split('|'); S.cfg.cats.find((x) => x.id === id).fix = el.value; saveCfg(); render(); return; }
   if (d.erflag) { const [, id] = el.closest('[data-er]').dataset.er.split('|'); S.cfg.cats.find((x) => x.id === id)[d.erflag] = el.checked; saveCfg(); return; }
   if ('import' in d && el.files[0]) {
     try { importData(JSON.parse(await el.files[0].text())); toast('Cópia restaurada'); render(); }
@@ -1213,10 +1380,10 @@ view.addEventListener('keydown', (e) => {
   if (el.matches('[data-addin]')) {
     e.preventDefault();
     const text = el.value.trim(); if (!text) return;
-    const t = findTile(cur, el.closest('[data-tile]').dataset.tile);
-    addItem(cur, t, text, t.addCat || S.cfg.cats[0]?.id);
-    refreshTile(t.id);
-    view.querySelector(`[data-tile="${t.id}"] .addin`)?.focus();
+    const lt = findTile(cur, el.closest('[data-tile]').dataset.tile), L = tgt(cur, lt);
+    addItem(L.p, L.t, text, L.t.addCat || S.cfg.cats[0]?.id);
+    refreshTile(lt.id);
+    view.querySelector(`[data-tile="${lt.id}"] .addin`)?.focus();
   } else if (el.matches('[data-waddin]')) {
     e.preventDefault();
     const text = el.value.trim(), k = el.dataset.waddin, tid = el.closest('[data-tile]').dataset.tile;
@@ -1233,7 +1400,7 @@ view.addEventListener('focusout', () => { setTimeout(() => { if (pendingRender &
 let sx = 0, sy = 0, st = 0;
 view.addEventListener('touchstart', (e) => { const t = e.touches[0]; sx = t.clientX; sy = t.clientY; st = Date.now(); }, { passive: true });
 view.addEventListener('touchend', (e) => {
-  if (R.view !== 'page' || !['d', 'w', 'm'].includes(R.kind) || editing) return;
+  if (R.view !== 'page' || !['d', 'w', 'm', 'y'].includes(R.kind) || editing) return;
   if (e.target.closest('input,textarea,.hcs,.days,.wk')) return;
   const t = e.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy;
   if (Math.abs(dx) > 70 && Math.abs(dy) < 45 && Date.now() - st < 600) view.querySelector(`[data-nav="${dx < 0 ? 1 : -1}"]`)?.click();

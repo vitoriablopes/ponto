@@ -4,25 +4,29 @@ O Ponto manda tudo que você cria nas listas para um banco "Ponto" no Notion. Do
 
 O navegador não pode falar direto com o Notion, então você monta um conector pequeno e gratuito na Cloudflare. Leva uns 10 minutos, uma vez só.
 
-## 1. Criar a integração no Notion
-1. Abra https://www.notion.so/profile/integrations › **Nova integração**.
-2. Nome: `Ponto`. Tipo: interna. Salve.
-3. Copie o **token** (começa com `ntn_`). Guarde para o passo 2.
-4. No Notion, abra a página onde o banco vai morar (ex.: "Tarefas"). Menu `•••` › **Conexões** › adicione `Ponto`.
-   Se for usar um banco que já existe, faça isso na página do banco.
+## Jeito 1 (recomendado): "Conectar com o Notion"
+Você entra com a sua conta do Notion numa janela e escolhe quais páginas o Ponto pode ver. Depois, em Ajustes › Notion › "Escolher entre meus bancos…", é só tocar no banco (sem colar link).
 
-## 2. Criar o conector na Cloudflare
-1. Crie uma conta grátis em https://dash.cloudflare.com.
-2. **Workers & Pages › Create › Worker** › nome `ponto-notion` › Deploy.
-3. **Edit code**: apague tudo, cole o conteúdo de `notion-worker.js` e clique em **Deploy**.
-4. Volte ao Worker › **Settings › Variables and Secrets** › adicione dois do tipo **Secret**:
-   - `NOTION_TOKEN` = o token do passo 1
-   - `PONTO_KEY` = uma senha inventada por você (ex.: 20 letras e números aleatórios)
-5. Copie o endereço do Worker (algo como `https://ponto-notion.SEU-NOME.workers.dev`).
+O navegador não pode falar direto com a API do Notion, então ainda é preciso um conector seu na Cloudflare (gratuito, uma vez só).
 
-> O Ponto usa a versão atual da API do Notion (com "data sources"), que é a que permite templates. Se você já tinha criado o Worker antes, cole o código de novo.
->
-> Se for publicar o Ponto em outro endereço que não `vitoriablopes.github.io`, acrescente esse endereço em `ALLOWED_ORIGINS` no `notion-worker.js`.
+1. **Conector**: crie uma conta em https://dash.cloudflare.com › Workers & Pages › Create › Worker › nome `ponto-notion` › Deploy › Edit code: cole o `notion-worker.js` › Deploy. Copie o endereço (`https://ponto-notion.SEU-NOME.workers.dev`).
+2. **Integração do Notion**: https://www.notion.so/profile/integrations › Nova integração › tipo **Pública** (OAuth).
+   - URL de redirecionamento: `https://ponto-notion.SEU-NOME.workers.dev/oauth/callback`
+   - Se pedir site, política de privacidade e termos, use o endereço do Ponto no GitHub Pages.
+   - Copie o **Client ID** e o **Client Secret**.
+3. No Worker › Settings › Variables and Secrets, adicione (tipo Secret): `NOTION_CLIENT_ID` e `NOTION_CLIENT_SECRET`.
+4. No Ponto: Ajustes › Notion › cole o endereço do conector › **Conectar com o Notion**. Marque as páginas/bancos que quer usar.
+5. **Escolher entre meus bancos…** › toque no banco. Para criar um banco novo, cole o link de uma página e toque em "Criar banco novo nesta página".
+
+A conexão fica salva na sua conta, então vale para todos os aparelhos. Para dar acesso a mais páginas depois: "Trocar páginas que o Ponto vê".
+
+## Jeito 2: token próprio (sem login)
+1. https://www.notion.so/profile/integrations › Nova integração › **Interna** › copie o token. No Notion, em cada página/banco: `•••` › Conexões › adicione a integração.
+2. No Worker, adicione os Secrets `NOTION_TOKEN` (o token) e `PONTO_KEY` (uma senha que você inventa).
+3. No Ponto: Ajustes › Notion › endereço do conector › "Ou usar um token próprio" › cole a `PONTO_KEY` › Testar.
+4. Conecte bancos colando o link.
+
+> Se publicar o Ponto em outro endereço que não `vitoriablopes.github.io`, acrescente esse endereço em `ALLOWED_ORIGINS` no `notion-worker.js`.
 
 ## Vários bancos
 - Em **Ajustes › Notion** você conecta quantos bancos quiser (um de tarefas da faculdade, um do Reditus…).
@@ -30,15 +34,6 @@ O navegador não pode falar direto com o Notion, então você monta um conector 
 - Em cada banco: **Envio automático** (o padrão: tudo que entra nas grades ligadas vai na hora) ou **Só quando eu mandar**. No segundo caso, use **Enviar…** e escolha: não concluídas, concluídas ou todas; um símbolo; prazo (com prazo, desta semana, atrasadas); uma característica (propriedade = valor); só as que ainda não foram ou atualizar também. Na grade, "Enviar…" também pode mandar só o que o filtro dela mostra.
 - **Trazer…** (no banco ou na grade): esta semana, tudo, ou de uma data até outra. Pela grade, você escolhe se entra nela mesma ou na página do dia de cada tarefa.
 - Regras, template padrão e fórmulas são de cada banco.
-
-## 3. No Ponto
-1. **Ajustes › Notion**: cole o endereço do conector e a chave (`PONTO_KEY`). Toque em **Testar conexão**.
-2. Escolha um:
-   - **Criar banco novo nesta página**: cole o link da página do passo 1.4. O banco é criado lá dentro com as colunas Nome, Feito, Categoria, Data, Prazo, Concluída em, Criada em, Notas, Folha e ID Ponto.
-   - **Usar este banco**: cole o link de um banco que já existe. As colunas que faltarem são criadas; as que você já tem não mudam de tipo.
-3. Se já tinha tarefas no Ponto, use **Enviar…** com "Todas".
-
-A chave e o endereço ficam salvos na sua conta, então basta configurar uma vez para todos os aparelhos.
 
 ## Regras de mão dupla
 Em **Ajustes › Notion › Regras**, cada regra liga uma coisa do Ponto a uma propriedade do Notion:

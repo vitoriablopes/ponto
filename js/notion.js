@@ -35,7 +35,8 @@ export function conns() {
   return n.dbs;
 }
 export const connById = (id) => conns().find((c) => c.id === id);
-export const linked = () => !!(cfg().url && cfg().key);
+/** Conectado: pela conta (OAuth) ou pela chave do conector. */
+export const linked = () => !!(cfg().url && (cfg().token || cfg().key));
 export const ready = () => linked() && conns().length > 0;
 /** Banco de uma grade. Sem banco escolhido, a grade fica só no app. */
 export function connFor(t) {
@@ -43,18 +44,63 @@ export function connFor(t) {
   return connById(t.ndb) || null;
 }
 
-async function call(method, path, body) {
-  const base = (cfg().url || '').trim().replace(/\/+$/, '');
-  if (!base) throw new Error('Falta o endereço do conector.');
-  const r = await fetch(base + path, {
-    method,
-    headers: { 'content-type': 'application/json', 'x-ponto-key': cfg().key || '', 'notion-version': API_VERSION },
-    body: body ? JSON.stringify(body) : undefined,
-  });
+export const base = () => (cfg().url || '').trim().replace(/\/+$/, '');
+async function call(method, path, body, retry = true) {
+  if (!base()) throw new Error('Falta o endereço do conector.');
+  const headers = { 'content-type': 'application/json', 'notion-version': API_VERSION };
+  if (cfg().token) headers['x-notion-token'] = cfg().token; else headers['x-ponto-key'] = cfg().key || '';
+  const r = await fetch(base() + path, { method, headers, body: body ? JSON.stringify(body) : undefined });
   let j = {};
   try { j = await r.json(); } catch (e) {}
+  if (r.status === 401 && retry && cfg().refresh) { await refreshToken(); return call(method, path, body, false); }
   if (!r.ok) throw new Error(j.message || 'Erro ' + r.status);
   return j;
+}
+async function refreshToken() {
+  const r = await fetch(base() + '/oauth/refresh', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ refresh_token: cfg().refresh }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.access_token) throw new Error('A conexão com o Notion expirou. Conecte de novo em Ajustes › Notion.');
+  S.cfg.notion = { ...cfg(), token: j.access_token, refresh: j.refresh_token || cfg().refresh }; saveCfg();
+}
+
+/** Abre o login do Notion. O conector devolve o acesso por mensagem (ou pelo endereço, se a janela não abrir). */
+export function connectAccount() {
+  if (!base()) throw new Error('Cole primeiro o endereço do conector.');
+  const state = Math.random().toString(36).slice(2);
+  sessionStorage.setItem('ponto:oauth', state);
+  const ret = location.origin + location.pathname;
+  const url = `${base()}/oauth/start?state=${state}&ret=${encodeURIComponent(ret)}`;
+  const w = window.open(url, 'ponto-notion', 'width=520,height=720');
+  if (!w) location.href = url;
+}
+export function receiveAccount(data) {
+  if (!data || !data.access_token) return false;
+  const st = sessionStorage.getItem('ponto:oauth');
+  if (st && data.state && data.state !== st) return false;
+  sessionStorage.removeItem('ponto:oauth');
+  S.cfg.notion = { ...cfg(), token: data.access_token, refresh: data.refresh_token || '', workspace: data.workspace_name || '', owner: data.owner_name || '' };
+  saveCfg(); emit();
+  return true;
+}
+export function disconnectAccount() { S.cfg.notion = { ...cfg(), token: '', refresh: '', workspace: '', owner: '' }; saveCfg(); emit(); }
+
+/** Bancos que a conta pode ver (para escolher sem colar link). */
+export async function listSources() {
+  const out = [];
+  let cursor;
+  do {
+    const r = await call('POST', '/v1/search', { filter: { property: 'object', value: 'data_source' }, page_size: 100, ...(cursor ? { start_cursor: cursor } : {}) });
+    for (const x of r.results || []) out.push({ ds: x.id, db: x.parent?.database_id || x.database_parent?.database_id || '', name: (x.title || []).map((t) => t.plain_text).join('') || 'Sem título' });
+    cursor = r.has_more ? r.next_cursor : null;
+  } while (cursor && out.length < 300);
+  return out;
+}
+export async function addSource(x) {
+  if (conns().some((c) => c.ds === x.ds)) throw new Error('Esse banco já está conectado.');
+  const c = { id: 'n-' + uid(), name: x.name, db: x.db, ds: x.ds, schema: null, templates: [], rules: [], tplDefault: '' };
+  await loadSchema(c, true);
+  conns().push(c); if (!cfg().def) cfg().def = c.id; saveCfg(); emit();
+  return c;
 }
 /** O banco tem um "data source" (a tabela); a API nova usa o id dele. */
 async function ds(c) {

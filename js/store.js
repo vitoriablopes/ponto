@@ -59,6 +59,12 @@ export function defaultCfg() {
         tile('texto', { title: 'Notas', w: 3 }),
         tile('habitos', { title: 'Hábitos', period: 'semana', habits: H }),
       ],
+      ano: [
+        tile('texto', { title: 'Palavra do ano', w: 2, h: 3 }),
+        tile('texto', { title: 'Metas do ano', w: 4, h: 3 }),
+        tile('lista', { title: 'Grandes momentos', ls: 'bullets' }),
+        tile('habitos', { title: 'Hábitos', period: 'mes', habits: H }),
+      ],
       mes: [
         tile('mes', { title: 'Calendário', showTitle: false }),
         tile('habitos', { title: 'Hábitos', period: 'mes', habits: H }),
@@ -85,6 +91,7 @@ const ver = {};
 function loadLocal() {
   const c = lsGet('cfg', null);
   S.cfg = c ? { ...defaultCfg(), ...c } : defaultCfg();
+  if (!S.cfg.tpl.ano) S.cfg.tpl.ano = defaultCfg().tpl.ano;
   S.marks = lsGet('marks', { u: 0, m: {} });
   S.pages = {};
   try {
@@ -171,7 +178,7 @@ function receive(key, data) {
   const local = localOf(key);
   if (dirty.has(key) && local && (local.u || 0) > (data.u || 0)) { schedulePush(key, 50); return; }
   if (local && (local.u || 0) === (data.u || 0) && !dirty.has(key)) return;
-  if (key === 'cfg') { S.cfg = { ...defaultCfg(), ...data }; lsSet('cfg', S.cfg); }
+  if (key === 'cfg') { S.cfg = { ...defaultCfg(), ...data }; if (!S.cfg.tpl.ano) S.cfg.tpl.ano = defaultCfg().tpl.ano; lsSet('cfg', S.cfg); }
   else if (key === 'marks') { S.marks = { u: 0, m: {}, ...data }; lsSet('marks', S.marks); }
   else { S.pages[data.id] = data; lsSet('pg:' + data.id, data); }
   dirty.delete(key); lsSet('dirty', [...dirty]);
