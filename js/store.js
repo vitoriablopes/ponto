@@ -93,13 +93,29 @@ function loadLocal() {
   S.cfg = c ? { ...defaultCfg(), ...c } : defaultCfg();
   if (!S.cfg.tpl.ano) S.cfg.tpl.ano = defaultCfg().tpl.ano;
   S.marks = lsGet('marks', { u: 0, m: {} });
-  S.pages = {};
+  S.pages = pagesProxy();
+}
+/** Páginas carregadas sob demanda: abrir o app só lê a página que vai aparecer; as outras são lidas quando alguém precisa delas. */
+function pagesProxy() {
+  const keys = new Set(), cache = new Map();
   try {
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (k && k.startsWith(LS + 'pg:')) { const p = JSON.parse(localStorage.getItem(k)); if (p && p.id) S.pages[p.id] = p; }
-    }
+    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith(LS + 'pg:')) keys.add(k.slice(LS.length + 3)); }
   } catch (e) { console.warn(e); }
+  const load = (id) => {
+    if (cache.has(id)) return cache.get(id);
+    let p;
+    try { p = JSON.parse(localStorage.getItem(LS + 'pg:' + id)); } catch (e) { p = null; }
+    if (!p || !p.id) { keys.delete(id); return undefined; }
+    cache.set(id, p); return p;
+  };
+  return new Proxy({}, {
+    get(_, id) { return typeof id === 'string' && keys.has(id) ? load(id) : undefined; },
+    set(_, id, v) { keys.add(id); cache.set(id, v); return true; },
+    has(_, id) { return keys.has(id); },
+    deleteProperty(_, id) { keys.delete(id); cache.delete(id); return true; },
+    ownKeys() { return [...keys].filter((id) => load(id)); },
+    getOwnPropertyDescriptor(_, id) { const v = keys.has(id) ? load(id) : undefined; return v ? { value: v, enumerable: true, configurable: true, writable: true } : undefined; },
+  });
 }
 loadLocal();
 
@@ -277,4 +293,4 @@ export function importData(d) {
   for (const p of d.pages || []) savePage(p);
   emit('change', 'all');
 }
-export { lsGet, lsSet, lsDel };
+export { lsGet, lsSet, lsDel, emit };

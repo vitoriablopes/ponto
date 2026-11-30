@@ -444,7 +444,14 @@ export const condType = (f) => {
   return 'texto';
 };
 const todayStr = () => ymdOf(new Date());
+/** Regra com várias condições: a primeira e depois as outras com "e" / "ou", em ordem. */
 function appMatch(it, r, p, t) {
+  let ok = appMatch1(it, r, p, t);
+  if (r.f === 'sempre') return ok;
+  for (const q of r.more || []) { const m = appMatch1(it, q, p, t); ok = q.join === 'ou' ? ok || m : ok && m; }
+  return ok;
+}
+function appMatch1(it, r, p, t) {
   if (r.f === 'sempre') return true;
   if (r.op && r.op !== '=') {
     const v = String(condValue(it, r.f, p, t) ?? ''), a = String(r.av ?? '');
@@ -686,7 +693,31 @@ export function fromNotion(P, it, c) {
  * Traz tarefas de um banco. start/end em yyyy-mm-dd (ou null para tudo).
  * dest: {tile, page} para pôr tudo numa grade, ou {days: (dia) => página} para pôr cada uma no dia dela.
  */
-export async function pull(c, start, end, dest) {
+/** Condição sobre uma coluna do Notion → filtro da API. */
+function notionCond(c, q) {
+  const ty = c.schema?.[q.prop], v = q.val ?? '', op = q.op || '=';
+  if (!ty) return null;
+  const empty = op === 'vazio' ? { is_empty: true } : op === 'preenchido' ? { is_not_empty: true } : null;
+  const bool = /^(sim|true|marcad[ao]|1|✓)$/i.test(String(v).trim());
+  const P = { property: q.prop };
+  switch (ty) {
+    case 'checkbox': return { ...P, checkbox: { [op === '!=' ? 'does_not_equal' : 'equals']: bool } };
+    case 'select': case 'status': return { ...P, [ty]: empty || { [op === '!=' ? 'does_not_equal' : 'equals']: v } };
+    case 'multi_select': return { ...P, multi_select: empty || { [op === '!=' ? 'does_not_contain' : 'contains']: v } };
+    case 'title': case 'rich_text': case 'url': case 'email': case 'phone_number': return { ...P, [ty]: empty || { [op === '!=' ? 'does_not_equal' : op === 'contem' ? 'contains' : 'equals']: v } };
+    case 'number': return { ...P, number: empty || { [op === '>' ? 'greater_than' : op === '<' ? 'less_than' : op === '!=' ? 'does_not_equal' : 'equals']: +v } };
+    case 'date': return { ...P, date: empty || { [op === '>' ? 'after' : op === '<' ? 'before' : 'equals']: v } };
+    case 'relation': return { ...P, relation: empty || { [op === '!=' ? 'does_not_contain' : 'contains']: v } };
+    case 'formula': {
+      if (/^(sim|não|nao|true|false|marcad[ao]|desmarcad[ao])$/i.test(String(v).trim())) return { ...P, formula: { checkbox: { [op === '!=' ? 'does_not_equal' : 'equals']: bool } } };
+      if (v !== '' && !isNaN(+v)) return { ...P, formula: { number: { [op === '>' ? 'greater_than' : op === '<' ? 'less_than' : 'equals']: +v } } };
+      return { ...P, formula: { string: empty || { [op === 'contem' ? 'contains' : op === '!=' ? 'does_not_equal' : 'equals']: v } } };
+    }
+  }
+  return null;
+}
+export const PULL_TYPES = ['checkbox', 'select', 'status', 'multi_select', 'title', 'rich_text', 'url', 'email', 'phone_number', 'number', 'date', 'relation', 'formula'];
+export async function pull(c, start, end, dest, conds) {
   if (!c.schema) await loadSchema(c, false);
   const id = await ds(c);
   const dateProps = Object.entries(c.schema || {}).filter(([, ty]) => ty === 'date').map(([k]) => k);
@@ -696,6 +727,11 @@ export async function pull(c, start, end, dest) {
     if (!useDates.length) throw new Error('Esse banco não tem coluna de data para filtrar.');
     const range = (prop) => ({ and: [{ property: prop, date: { on_or_after: start } }, { property: prop, date: { on_or_before: end } }] });
     filter = useDates.length === 1 ? range(useDates[0]) : { or: useDates.slice(0, 2).map(range) };
+  }
+  const cf = (conds?.list || []).filter((q) => q.prop).map((q) => notionCond(c, q)).filter(Boolean);
+  if (cf.length) {
+    const group = cf.length === 1 ? cf[0] : { [conds.join === 'ou' ? 'or' : 'and']: cf };
+    filter = filter ? { and: [filter, group] } : group;
   }
   const results = [];
   let cursor;

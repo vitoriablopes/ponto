@@ -37,6 +37,20 @@ O login usa o mesmo projeto do Firebase do Atelier e da Oficina (`js/config.js`)
 - **Filtro por propriedade**: no ⋯ de uma lista, Filtro e ordem › Propriedades. O que você adiciona numa lista filtrada já entra com o símbolo, a data e as propriedades do filtro. "Propriedades ao lado da tarefa" mostra os valores na lista.
 - **Relação do Notion**: crie uma propriedade do tipo "Relação do Notion" (ou case uma propriedade com uma coluna de relação) e, na tarefa, toque em "escolher" para ver e buscar as páginas.
 - **Rotinas**: Ajustes › Rotinas. Tarefas fixas que entram sozinhas na lista do dia nos dias da semana escolhidos, de hoje em diante. No ⋯ de qualquer lista: "Pôr uma rotina agora" e em qual lista do dia as rotinas entram.
+- **Abre na hora**: o app guarda uma foto da página inicial e mostra essa foto assim que você abre, antes de carregar o resto. Depois carrega as outras páginas e sincroniza. Sem internet, funciona com o que já está no aparelho e sincroniza quando a conexão volta.
+- **Períodos livres**: Ajustes › Períodos. Crie listas (ex.: Faculdade com 2026.2, 2027.1…; Trimestres; Férias) com começo e fim de cada período. Cada período tem uma página, com setas para o anterior e o próximo e "ir para hoje". O calendário dessas páginas mostra só os dias do período: mês a mês ou todos de uma vez (no ⋯ do calendário). No lápis, "Usar como modelo" define as grades dos próximos períodos daquela lista. A lista pode ficar na barra de baixo, que agora cabe até 7 itens.
+- **Atalhos no topo**: no dia, "semana · mês · ano"; na semana, "mês · ano"; no mês, "ano".
+- **Filtro por data relativa à página**: "Dia da página", "Semana da página" ou um dia da semana (ex.: S = a segunda daquela semana). Bom para modelos.
+- **Widgets**: hábitos "só o dia" (cabe num quadradinho 1×1 só com o símbolo), humor "só o dia", contadores reduzidos. Em ⋯ › "Em espaço pequeno": versão reduzida automática, sempre reduzida, ou só diminuir até caber. Conteúdo encolhido pode ficar no topo ou centralizado.
+- **Humores**: de 2 a 9, com nomes e cores, em Ajustes › Humor.
+- **Metas dos contadores**: por dia, semana, mês, ano e total, separadas.
+- **Enviar pela grade**: no ⋯ de uma lista ligada ao Notion, "Enviar agora o que esta grade mostra" (respeita o filtro) e a opção de um botão de enviar na própria grade.
+- **Regras com e/ou**: nas regras do Notion e nos modelos, várias condições juntadas com "e" ou "ou". Nos modelos, escolha se vale a ordem (o de cima ganha) ou se o modelo junta embaixo do outro.
+- **Trazer do Notion com condições**: no Trazer…, "Só o que no Notion…" filtra por colunas de lá (ex.: desta semana com a caixinha Ponto marcada).
+- **Exportar planilha**: Ajustes › Exportar e cópia de segurança. Escolha o período e se entram dias, semanas, meses, anos e folhas.
+- **Google Agenda e notificações**: veja AGENDA-E-AVISOS.md.
+- **Tarefa → evento**: nos detalhes de uma tarefa, "Enviar para o Google Agenda…" abre o evento já com o texto, a data e as notas da tarefa. Você ajusta horário, agenda (qualquer uma em que possa escrever), cor, local, lembrete e repetição. Depois o botão vira "Ver evento no Google Agenda".
+- **Exportar um caderno**: dentro do caderno, "Exportar planilha" (todas as folhas dele). Na exportação geral, dá para marcar cadernos e períodos também.
 - **Vários modelos**: Ajustes › Modelos › Outros modelos. Cada um tem regra de quando usar (dias da semana, dia do mês, 1ª segunda do mês, primeira/última semana do mês, meses); vale o de cima. No lápis de qualquer página: "Aplicar modelo…" (trocar ou juntar no fim) e "Salvar como modelo…".
 - **Deslize** para os lados para mudar de dia/semana/mês. No computador, as setas do teclado fazem o mesmo.
 
