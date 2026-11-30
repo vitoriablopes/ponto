@@ -123,3 +123,8 @@ Veja `NOTION.md` (conector na Cloudflare, vários bancos, regras, templates, fó
 - No ⋯ da grade › Título e texto › Recolher › "Pode recolher": um toque no título recolhe a grade, deixando só o título com uma setinha; outro toque abre. Se a grade não tem título, aparece o nome do tipo.
 - Cada grade lembra se está recolhida. No modo de edição ela aparece aberta, para dar para mexer.
 - Na página que rola, o que está abaixo sobe. Na página que preenche a tela (paisagem ou "Caber na tela"), nenhuma grade troca de lugar: a grade logo abaixo da recolhida, na mesma coluna, cresce para ocupar o espaço. Se não houver grade abaixo, cresce a de cima.
+
+## Modelos e arrumação personalizada
+
+- "Usar esta página como padrão" e o "Usar como modelo" dos períodos agora guardam também a arrumação personalizada do computador e da paisagem. "Voltar ao padrão" a aplica.
+- No modelo de períodos, os próximos períodos da lista mudam junto, inclusive os que já foram abertos, e o que já estava escrito neles fica. Não mudam os que você personalizou: grades ou arrumação diferentes das do modelo, ou algo escrito numa grade que o novo modelo não tem.

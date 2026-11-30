@@ -199,6 +199,51 @@ function remapLay(lay, ids) {
   for (const [mode, v] of Object.entries(lay || {})) if (v) out[mode] = { ...v, order: (v.order || []).map((id) => ids.get(id) || id) };
   return out;
 }
+// ---------------- modelo dos períodos ----------------
+// As grades de uma página de período têm id = id da grade do modelo + '-' + fim do id do período.
+const psfx = (pid) => '-' + String(pid).slice(-4);
+const sfxLay = (L, pid) => remapLay(L.tplLay, new Map((L.tpl || []).map((t) => [t.id, t.id + psfx(pid)])));
+const CONTENT_KEYS = ['items', 'text', 'note', 'coll', 'imgId', 'inner', 'lock'];
+const tileShape = (t) => { const o = { ...t }; delete o.id; CONTENT_KEYS.forEach((k) => delete o[k]); return JSON.stringify(o, Object.keys(o).sort()); };
+const hasContent = (t) => !!((t.items && t.items.length) || String(t.text || '').trim() || String(t.note || '').trim() || t.imgId);
+/** Uma página de período foi personalizada (grades ou arrumação diferentes do modelo de onde veio)? */
+function periodCustomized(pg, oldTpl, oldLay, pid) {
+  const sx = psfx(pid);
+  if (pg.tiles.length !== oldTpl.length) return true;
+  for (let i = 0; i < oldTpl.length; i++) { const a = oldTpl[i], b = pg.tiles[i]; if (!b || b.id !== a.id + sx || tileShape(a) !== tileShape(b)) return true; }
+  const want = oldLay && Object.keys(oldLay).length ? remapLay(oldLay, new Map(oldTpl.map((t) => [t.id, t.id + sx]))) : {};
+  return JSON.stringify(pg.lay || {}) !== JSON.stringify(want);
+}
+/** "Usar como modelo" numa página de período: vale para os próximos períodos da lista, menos os que você personalizou. */
+function setPeriodTpl(p) {
+  const { L, P } = pOf(p); if (!L) return { skip: 0 };
+  const sx0 = P ? psfx(P.id) : null;
+  const oldTpl = clone(L.tpl || periodTiles()), oldLay = clone(L.tplLay || {});
+  // as grades que vieram do modelo mantêm o id de origem (assim o que já está escrito nos próximos períodos acompanha)
+  const used = new Set(), ids = new Map();
+  const tpl = clone(p.tiles).map((t) => {
+    let id = sx0 && t.id.endsWith(sx0) ? t.id.slice(0, -sx0.length) : uid();
+    if (used.has(id)) id = uid(); used.add(id); ids.set(t.id, id);
+    t.id = id; if (t.items) t.items = []; if ('text' in t) t.text = ''; delete t.coll;
+    return t;
+  });
+  L.tpl = tpl; L.tplLay = p.lay ? remapLay(p.lay, ids) : {};
+  let skip = 0;
+  for (const X of pitems(L)) {
+    if (!P || X.start <= P.start) continue; // só os seguintes
+    const pg = S.pages['r-' + X.id];
+    if (!pg || pg.del) continue; // ainda não aberto: já nasce com o modelo novo
+    if (periodCustomized(pg, oldTpl, oldLay, X.id)) { skip++; continue; }
+    const sx = psfx(X.id), old = new Map(pg.tiles.map((t) => [t.id, t]));
+    // não troca se algo escrito ficaria sem lugar
+    if (pg.tiles.some((t) => hasContent(t) && !tpl.some((n) => n.id + sx === t.id))) { skip++; continue; }
+    pg.tiles = tpl.map((n) => { const x = clone(n), o = old.get(n.id + sx); x.id = n.id + sx; if (o) for (const k of CONTENT_KEYS) if (o[k] !== undefined) x[k] = clone(o[k]); return x; });
+    if (L.tplLay && Object.keys(L.tplLay).length) pg.lay = sfxLay(L, X.id); else delete pg.lay;
+    savePage(pg);
+  }
+  saveCfg();
+  return { skip };
+}
 /** Copia grades com ids novos (para aplicar um modelo numa página). */
 function freshTiles(tiles, keepContent = true) {
   return clone(tiles).map((t) => {
@@ -439,7 +484,10 @@ function getPage(kind, key) {
     const [lid, pid] = key.split(':'), L = plist(lid);
     if (!L || !pid) return { id: 'r-vazio', kind: 'r', key, tiles: [], virtual: true };
     const p0 = S.pages['r-' + pid];
-    return p0 && !p0.del ? p0 : { id: 'r-' + pid, kind: 'r', key, tiles: clone(L.tpl || periodTiles()).map((t) => ({ ...t, id: t.id + '-' + pid.slice(-4) })), virtual: true };
+    if (p0 && !p0.del) return p0;
+    const vp = { id: 'r-' + pid, kind: 'r', key, tiles: clone(L.tpl || periodTiles()).map((t) => ({ ...t, id: t.id + '-' + pid.slice(-4) })), virtual: true };
+    if (L.tplLay && Object.keys(L.tplLay).length) vp.lay = sfxLay(L, pid);
+    return vp;
   }
   if (kind === 'x') { const m = (S.cfg.modelos || []).find((x) => x.id === key); return { id: 'tplx-' + key, kind: 'x', key, tiles: m ? (m.tiles ||= []) : [], lay: m ? (m.lay ||= {}) : {} }; }
   const id = kind === 'p' ? key : kind + '-' + key;
@@ -3084,6 +3132,7 @@ function pageClick(b, d, t, it, dp = cur, lt = t) {
   if ('tplsave' in d) {
     const tpl = clone(p.tiles);
     tpl.forEach((x) => { if (x.items) x.items = []; if ('text' in x) x.text = ''; });
+    (S.cfg.tplLay ||= {})[TPLK[p.kind]] = clone(p.lay || {}); // a arrumação do computador e da paisagem vai junto
     setTplFrom(TPLK[p.kind], p.key, tpl); toast('Modelo atualizado daqui para frente'); return;
   }
   if (d.laymode) {
@@ -3093,11 +3142,14 @@ function pageClick(b, d, t, it, dp = cur, lt = t) {
     commit(p); render(); return;
   }
   if ('tplpick' in d) return tplPickSheet(p);
-  if ('pltpl' in d) { const { L } = pOf(p); L.tpl = freshTiles(p.tiles, false); saveCfg(); toast('Os próximos períodos desta lista nascem com estas grades'); return; }
+  if ('pltpl' in d) { const n = setPeriodTpl(p); toast(n.skip ? `Os próximos períodos mudaram (${n.skip} personalizado${n.skip > 1 ? 's ficaram' : ' ficou'} como estava${n.skip > 1 ? 'm' : ''})` : 'Os próximos períodos desta lista agora seguem estas grades'); render(); return; }
   if ('tplnew' in d) return tplNewSheet(p);
   if ('tplapply' in d) {
     if (!confirm('Trocar as grades desta página pelas do modelo? O que está escrito nela será apagado.')) return;
-    p.tiles = clone(pickTpl(TPLK[p.kind], p.key)); commit(p); render(); return;
+    p.tiles = clone(pickTpl(TPLK[p.kind], p.key));
+    const hit = (S.cfg.modelos || []).find((m) => tplMatch(m, TPLK[p.kind], p.key) && !m.junta), lay = hit ? hit.lay : S.cfg.tplLay?.[TPLK[p.kind]];
+    if (lay && Object.keys(lay).length) p.lay = clone(lay); else delete p.lay;
+    commit(p); render(); return;
   }
   if ('pdel' in d) {
     if (!confirm('Apagar esta folha?')) return;
