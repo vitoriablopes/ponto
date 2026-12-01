@@ -1,4 +1,4 @@
-import { S, on, initSync, savePage, saveCfg, saveMarks, tile, uid, clone, signInGoogle, signInEmail, resetPassword, signOut, exportData, importData } from './store.js';
+import { S, TP, saveTasks, on, initSync, savePage, saveCfg, saveMarks, tile, uid, clone, signInGoogle, signInEmail, resetPassword, signOut, exportData, importData } from './store.js';
 import { SHAPES, COLORS, svg, safeColor, inkify, PH, registerIcons } from './shapes.js';
 import * as NT from './notion.js';
 import * as GC from './gcal.js';
@@ -63,6 +63,7 @@ function route(hash = location.hash) {
   else if (a === 'c') r = S.cfg.books.some((x) => x.id === b) ? { view: 'caderno', key: b } : { view: 'casa' };
   else if (a === 'ajustes') r = { view: 'ajustes', sub: b || '' };
   else if (a === 'busca') r = { view: 'busca' };
+  else if (a === 'tarefas') r = { view: 'tarefas' };
   else r = { view: 'page', kind: 'd', key: today() };
   r.tab = { d: 'dia', w: 'semana', m: 'mes', y: 'mes', p: 'casa', t: 'ajustes', x: 'ajustes', r: 'casa' }[r.kind] || { casa: 'casa', caderno: 'casa', ajustes: 'ajustes' }[r.view];
   return r;
@@ -79,7 +80,7 @@ const pitems = (L) => [...(L?.items || [])].filter((x) => isDate(x.start) && isD
 const pcurrent = (L) => { const t = today(), xs = pitems(L); return xs.find((x) => x.start <= t && t <= x.end) || xs.find((x) => x.start > t) || xs.at(-1); };
 const pOf = (p) => { const [lid, pid] = String(p.key).split(':'); const L = plist(lid); return { L, P: L && (L.items || []).find((x) => x.id === pid) }; };
 const fmtR2 = (a, b) => { const x = parse(a), y = parse(b); return x.getFullYear() === y.getFullYear() ? `${x.getDate()} ${MESES[x.getMonth()].slice(0, 3)} – ${y.getDate()} ${MESES[y.getMonth()].slice(0, 3)} ${y.getFullYear()}` : `${x.getDate()} ${MESES[x.getMonth()].slice(0, 3)} ${x.getFullYear()} – ${y.getDate()} ${MESES[y.getMonth()].slice(0, 3)} ${y.getFullYear()}`; };
-const periodTiles = () => [tile('mes', { id: 'pcal', title: 'Calendário do período', showTitle: false, pcal: 'mes' }), tile('lista', { id: 'plst', title: 'Metas do período' }), tile('texto', { id: 'pnot', title: 'Notas', text: '' })];
+const periodTiles = () => [tile('mes', { id: 'pcal', title: 'Calendário do período', showTitle: false, pcal: 'mes' }), tile('tarefas', { id: 'plst', title: 'Metas do período', scope: 'aqui' }), tile('texto', { id: 'pnot', title: 'Notas', text: '' })];
 const isT = (p) => p.kind === 't' || p.kind === 'x';
 const KN = { dia: 'Dia', semana: 'Semana', mes: 'Mês', ano: 'Ano', folha: 'Folha' };
 const WD1 = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'], WDN = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
@@ -124,15 +125,99 @@ function relTargets(w, r) {
   return out;
 }
 const aposHit = (w, d) => { const key = ymd(d); return relRefs(w, d).some((r) => relTargets(w, r).includes(key)); };
+// ---------------- "a cada N dias/semanas/meses/anos" ----------------
+// w = {mode:'cada', ev:N, un: dia|semana|mes|ano, st:'aaaa-mm-dd', cont: corridos|uteis, wds:[…], mm: mesmo|dia|nesimo|util, mdom:[…], mn, mwd, mu, mclamp: ultimo|pula,
+//      ya: data|nesimo, ym, yn, ywd, fds: mantem|seg|sex|perto|pula, fim: nunca|ate|vezes, ate, vezes, exc:[…], base: data|feita}
+const isWE = (d) => d.getDay() === 0 || d.getDay() === 6;
+const CADA_UN = { dia: ['dia', 'dias'], semana: ['semana', 'semanas'], mes: ['mês', 'meses'], ano: ['ano', 'anos'] };
+function cadaShift(d, fds) {
+  if (!isWE(d) || !fds || fds === 'mantem') return d;
+  if (fds === 'pula') return null;
+  const sat = d.getDay() === 6;
+  if (fds === 'seg') return addDays(d, sat ? 2 : 1);
+  if (fds === 'sex') return addDays(d, sat ? -1 : -2);
+  return addDays(d, sat ? -1 : 1); // perto: sábado → sexta, domingo → segunda
+}
+/** n-ésimo dia útil do mês (n < 0 conta do fim: −1 = último). */
+function nthUtil(y, m, n) {
+  const L = new Date(y, m + 1, 0).getDate(), xs = [];
+  for (let i = 1; i <= L; i++) { const d = new Date(y, m, i, 12); if (!isWE(d)) xs.push(d); }
+  return n > 0 ? xs[n - 1] || null : xs[xs.length + n] || null;
+}
+const addMonthsDay = (y, m, day, clamp) => { const L = new Date(y, m + 1, 0).getDate(); if (day > L && clamp === 'pula') return null; return new Date(y, m, day === -1 ? L : Math.min(day, L), 12); };
+const CADA_C = new Map();
+/** Todas as datas da série (do início até o fim, no máximo 3 anos à frente de hoje). */
+function cadaDates(w) {
+  const td = today(), key = JSON.stringify([w.ev, w.un, w.st, w.cont, w.wds, w.mm, w.mdom, w.mn, w.mwd, w.mu, w.mclamp, w.ya, w.ym, w.yn, w.ywd, w.fds, w.fim, w.ate, w.vezes, w.exc, S.cfg.weekStart, td]);
+  const hit = CADA_C.get(key); if (hit) return hit;
+  const N = Math.max(1, Math.round(+w.ev || 1)), st = isDate(w.st) ? w.st : td, s0 = parse(st), un = w.un || 'semana';
+  const horizon = ymd(addDays(parse(td > st ? td : st), 366 * 3));
+  const end = w.fim === 'ate' && isDate(w.ate) ? (w.ate < horizon ? w.ate : horizon) : horizon;
+  const maxN = w.fim === 'vezes' ? Math.max(1, Math.round(+w.vezes || 1)) : Infinity;
+  const exc = new Set(w.exc || []), out = [], seen = new Set();
+  const shiftable = un !== 'semana' && !(un === 'dia' && w.cont === 'uteis') && !(un === 'mes' && w.mm === 'util');
+  const add = (d) => {
+    if (!d) return; if (shiftable) d = cadaShift(d, w.fds); if (!d) return;
+    const k = ymd(d); if (k < st || k > end || seen.has(k) || exc.has(k)) return;
+    seen.add(k); out.push(k);
+  };
+  for (let i = 0; i < 6000 && out.length < maxN; i++) {
+    let slot = [];
+    if (un === 'dia') {
+      if (w.cont === 'uteis') { // a cada N dias úteis
+        if (i === 0) { let d = s0, c = 0; while (ymd(d) <= end && out.length < maxN && c < 6000) { if (!isWE(d)) { if (c % N === 0) add(d); c++; } d = addDays(d, 1); } }
+        break;
+      }
+      slot = [addDays(s0, i * N)];
+      if (ymd(slot[0]) > end) break;
+    } else if (un === 'semana') {
+      const ws = addDays(weekStartOf(s0), 7 * N * i);
+      if (ymd(ws) > end) break;
+      const wds = (w.wds?.length ? w.wds : [s0.getDay()]).map(Number);
+      slot = [0, 1, 2, 3, 4, 5, 6].map((j) => addDays(ws, j)).filter((d) => wds.includes(d.getDay()));
+    } else if (un === 'mes') {
+      const m0 = new Date(s0.getFullYear(), s0.getMonth() + N * i, 1, 12), y = m0.getFullYear(), m = m0.getMonth();
+      if (ymd(m0) > end) break;
+      const mm = w.mm || 'mesmo';
+      if (mm === 'mesmo') slot = [addMonthsDay(y, m, s0.getDate(), w.mclamp)];
+      else if (mm === 'dia') slot = (w.mdom?.length ? w.mdom : [s0.getDate()]).map((n) => addMonthsDay(y, m, +n, w.mclamp));
+      else if (mm === 'nesimo') slot = [nthDate(m0, w.mn ?? 1, w.mwd ?? s0.getDay())];
+      else slot = [nthUtil(y, m, +(w.mu ?? 1))];
+    } else {
+      const y = s0.getFullYear() + N * i;
+      if (y + '-01-01' > end) break;
+      if ((w.ya || 'data') === 'data') slot = [addMonthsDay(y, s0.getMonth(), s0.getDate(), w.mclamp)];
+      else slot = [nthDate(new Date(y, +(w.ym ?? s0.getMonth()), 1, 12), w.yn ?? 1, w.ywd ?? s0.getDay())];
+    }
+    slot.filter(Boolean).sort((a, b) => a - b).forEach(add);
+  }
+  out.sort();
+  const r = { list: out.slice(0, maxN), set: new Set(out.slice(0, maxN)) };
+  if (CADA_C.size > 200) CADA_C.clear();
+  CADA_C.set(key, r);
+  return r;
+}
+/** "Contar da última vez que foi feita" (só nas recorrentes): a próxima é N depois da conclusão. */
+function cadaFromDone(w, o) {
+  const N = Math.max(1, Math.round(+w.ev || 1)), un = w.un || 'dia', base = o?.lastDone;
+  let d = base ? parse(base) : parse(isDate(w.st) ? w.st : today());
+  if (base) d = un === 'dia' ? addDays(d, N) : un === 'semana' ? addDays(d, 7 * N) : un === 'mes' ? new Date(d.getFullYear(), d.getMonth() + N, Math.min(d.getDate(), new Date(d.getFullYear(), d.getMonth() + N + 1, 0).getDate()), 12) : new Date(d.getFullYear() + N, d.getMonth(), d.getDate(), 12);
+  if (base && w.cont === 'uteis' && un === 'dia') { d = parse(base); let c = 0; while (c < N) { d = addDays(d, 1); if (!isWE(d)) c++; } }
+  d = cadaShift(d, w.fds === 'pula' ? 'seg' : w.fds) || d;
+  const k = ymd(d), td = today();
+  return k < td ? td : k; // atrasada: aparece hoje
+}
+const cadaHit = (w, key, o) => (w.base === 'feita' && o ? cadaFromDone(w, o) === key : cadaDates(w).set.has(key));
 // ---------------- modelos com regras ----------------
 // S.cfg.modelos = [{id, name, kind: dia|semana|mes|ano|folha, tiles, when: {mode, wd, dom, n, nwd, months}}]
 // A ordem é a prioridade: vale o primeiro que servir; se nenhum servir, vale o modelo padrão.
 /** Uma condição de modelo vale para esse dia/semana/mês? */
-function condMatch(w, kn, key) {
+function condMatch(w, kn, key, o) {
   if (!w.mode || w.mode === 'manual') return false;
   if (kn === 'dia') {
     const d = parse(key);
     if (w.months?.length && !w.months.includes(d.getMonth())) return false;
+    if (w.mode === 'cada') return cadaHit(w, key, o);
     if (w.mode === 'semana') return (w.wd || []).includes(d.getDay());
     if (w.mode === 'diames') return (w.dom || []).some((n) => +n === d.getDate() || (+n === -1 && d.getDate() === lastOf(d)));
     if (w.mode === 'nesimo') return isNth(d, w.n ?? 1, w.nwd ?? 1);
@@ -150,9 +235,11 @@ function condMatch(w, kn, key) {
     if (w.mode === 'ultima') return days.some((d) => d.getDate() === lastOf(d));
     if (w.mode === 'diames') return days.some((d) => (w.dom || []).some((n) => +n === d.getDate() || (+n === -1 && d.getDate() === lastOf(d))));
     if (w.mode === 'nesimo') return days.some((d) => isNth(d, w.n ?? 1, w.nwd ?? 1));
+    if (w.mode === 'cada') return days.some((d) => cadaHit(w, ymd(d)));
     if (w.mode === 'meses') return true;
     return false;
   }
+  if (kn === 'mes' && w.mode === 'cada') { if (w.months?.length && !w.months.includes(+key.slice(5, 7) - 1)) return false; const s = cadaDates(w).set; for (const k of s) if (k.startsWith(key)) return true; return false; }
   if (kn === 'mes') return w.mode === 'meses' && (w.months || []).includes(+key.slice(5, 7) - 1);
   return false;
 }
@@ -194,8 +281,38 @@ function condSummary(w, kind) {
     ultima: sem ? 'última semana de cada mês' : 'dias da última semana de cada mês',
     meses: w.months?.length ? 'nos meses ' + w.months.map((i) => MES3[i]).join(', ') : 'escolha os meses',
     apos: w.mode === 'apos' ? aposSummary(w) : '',
+    cada: w.mode === 'cada' ? cadaSummary(w) : '',
   }[w.mode || 'manual'] || '';
   return txt + (w.mode && w.mode !== 'manual' && w.mode !== 'meses' ? mo : '');
+}
+function cadaSummary(w) {
+  const N = Math.max(1, Math.round(+w.ev || 1)), un = w.un || 'semana', st = isDate(w.st) ? w.st : today(), s0 = parse(st);
+  const fdt = (k) => `${+k.slice(8)}/${+k.slice(5, 7)}/${k.slice(0, 4)}`;
+  const lista = (xs) => (xs.length > 1 ? xs.slice(0, -1).join(', ') + ' e ' + xs.at(-1) : xs[0] || '');
+  const g = (wd) => ![0, 6].includes(+wd), nt = (n, wd) => (+n === -1 ? (g(wd) ? 'última' : 'último') : n + (g(wd) ? 'ª' : 'º'));
+  const each = N === 1 ? { dia: 'todo dia', semana: 'toda semana', mes: 'todo mês', ano: 'todo ano' }[un] : N === 2 && un === 'dia' && w.cont !== 'uteis' ? 'dia sim, dia não' : `a cada ${N} ${CADA_UN[un][1]}`;
+  let s = each;
+  if (un === 'dia' && w.cont === 'uteis') s = N === 1 ? 'todo dia útil' : `a cada ${N} dias úteis`;
+  if (w.base === 'feita') return `${N} ${CADA_UN[un][N === 1 ? 0 : 1]}${un === 'dia' && w.cont === 'uteis' ? ' úteis' : ''} depois da última vez que foi feita`;
+  if (un === 'semana') { const wds = (w.wds?.length ? w.wds : [s0.getDay()]).map(Number); s += wds.length === 7 ? ', todos os dias' : ', ' + lista(wds.map((x) => (g(x) ? 'na ' : 'no ') + WDN[x])); }
+  if (un === 'mes') {
+    const mm = w.mm || 'mesmo';
+    if (mm === 'mesmo') s += `, no dia ${s0.getDate()}`;
+    else if (mm === 'dia') { const ds = (w.mdom?.length ? w.mdom : [s0.getDate()]).map(Number).sort((a, b) => (a === -1) - (b === -1) || a - b); s += ', ' + (ds.length === 1 && ds[0] === -1 ? 'no último dia' : (ds.length > 1 ? 'nos dias ' : 'no dia ') + lista(ds.map((x) => (x === -1 ? 'último' : String(x))))); }
+    else if (mm === 'nesimo') { const wd = w.mwd ?? s0.getDay(); s += `, ${g(wd) ? 'na' : 'no'} ${nt(w.mn ?? 1, wd)} ${WDN[wd]}`; }
+    else { const u = +(w.mu ?? 1); s += u === -1 ? ', no último dia útil' : u === -2 ? ', no penúltimo dia útil' : `, no ${u}º dia útil`; }
+  }
+  if (un === 'ano') {
+    if ((w.ya || 'data') === 'data') s += `, em ${s0.getDate()} de ${MESES[s0.getMonth()]}`;
+    else { const wd = w.ywd ?? s0.getDay(); s += `, ${g(wd) ? 'na' : 'no'} ${nt(w.yn ?? 1, wd)} ${WDN[wd]} de ${MESES[+(w.ym ?? s0.getMonth())]}`; }
+  }
+  s += `, a partir de ${fdt(st)}`;
+  const shiftable = un !== 'semana' && !(un === 'dia' && w.cont === 'uteis') && !(un === 'mes' && w.mm === 'util');
+  if (shiftable && w.fds && w.fds !== 'mantem') s += { seg: '; no fim de semana, passa para segunda', sex: '; no fim de semana, volta para sexta', perto: '; no fim de semana, vai para o dia útil mais perto', pula: '; pula se cair no fim de semana' }[w.fds];
+  if (w.fim === 'ate' && isDate(w.ate)) s += `; até ${fdt(w.ate)}`;
+  if (w.fim === 'vezes') s += `; ${Math.max(1, +w.vezes || 1)} ${+w.vezes === 1 ? 'vez' : 'vezes'}`;
+  if ((w.exc || []).length) s += `; exceto ${w.exc.length === 1 ? 'em ' + fdt(w.exc[0]) : w.exc.length + ' datas'}`;
+  return s;
 }
 const pluralWd = (x) => WDN[x].replace(/^(\S+)/, (m) => m + 's'); // segundas, terças, sábados…
 const contr = (t) => t.replace(/\bde a /g, 'da ').replace(/\bde o /g, 'do ').replace(/\bde um /g, 'de um ');
@@ -277,7 +394,7 @@ function setPeriodTpl(p) {
     if (periodCustomized(pg, oldTpl, oldLay, X.id)) { skip++; continue; }
     const sx = psfx(X.id), old = new Map(pg.tiles.map((t) => [t.id, t]));
     // não troca se algo escrito ficaria sem lugar
-    if (pg.tiles.some((t) => hasContent(t) && !tpl.some((n) => n.id + sx === t.id))) { skip++; continue; }
+    if (pg.tiles.some((t) => (hasContent(t) || (t.type === 'tarefas' && S.tasks.some((it) => it.home === pg.id + '|' + t.id))) && !tpl.some((n) => n.id + sx === t.id))) { skip++; continue; }
     pg.tiles = tpl.map((n) => { const x = clone(n), o = old.get(n.id + sx); x.id = n.id + sx; if (o) for (const k of CONTENT_KEYS) if (o[k] !== undefined) x[k] = clone(o[k]); return x; });
     if (L.tplLay && Object.keys(L.tplLay).length) pg.lay = sfxLay(L, X.id); else delete pg.lay;
     savePage(pg);
@@ -339,8 +456,8 @@ const whenOf = (o) => ((o.when ||= {}).conds ||= [{ mode: 'semana', wd: [1] }]);
 function whenMatch(o, key) {
   const cs = whenOf(o);
   if (!cs.length || cs[0].mode === 'manual') return false;
-  let ok = condMatch(cs[0], 'dia', key);
-  for (const c of cs.slice(1)) { const x = condMatch(c, 'dia', key); ok = c.join === 'ou' ? ok || x : ok && x; }
+  let ok = condMatch(cs[0], 'dia', key, o);
+  for (const c of cs.slice(1)) { const x = condMatch(c, 'dia', key, o); ok = c.join === 'ou' ? ok || x : ok && x; }
   return ok;
 }
 const whenSummary = (o) => { const cs = whenOf(o); return cs.length && cs[0].mode !== 'manual' ? cap(cs.map((c, i) => (i ? (c.join === 'ou' ? ' ou ' : ' e ') : '') + condSummary(c, 'dia')).join('')) : 'Só quando eu puser'; };
@@ -350,40 +467,41 @@ function nextOccs(o, from = today(), n = 1, lim = 800) {
   return out;
 }
 /** Lista do dia onde entram as recorrentes (a marcada para isso, ou a primeira lista própria). */
-function dayList(p) {
-  let t = p.tiles.find((x) => x.type === 'lista' && x.rot === true && !x.link && !x.from) || p.tiles.find((x) => x.type === 'lista' && !x.link && x.rot !== false && !x.rtid && !x.from);
-  if (!t) { t = tile('lista', { title: 'Tarefas', showTitle: false }); p.tiles.unshift(t); }
-  return t;
-}
+
 // ---------------- tarefas recorrentes ----------------
 // S.cfg.recorrentes = [{id, text, cat, when:{conds}, next, inst:{pg, tile, item}}]
 // Existe só a próxima: quando o dia dela passa, entra a seguinte.
 function findItem(ref) {
-  const p = ref && S.pages[ref.pg]; if (!p || p.del) return null;
-  for (const t of p.tiles) { const it = (t.items || []).find((x) => x.id === ref.item); if (it) return { p, t, it }; }
-  return null;
+  const it = ref && S.tasks.find((x) => x.id === ref.item);
+  return it ? { p: TP, t: TT, it } : null;
 }
 function applyRecurring() {
-  const td = today(); let dirty = false;
+  const td = today(); let dirty = false, tdirty = false;
   for (const r of S.cfg.recorrentes || []) {
     if (!String(r.text || '').trim()) continue;
+    const f0 = findItem(r.inst), feita = whenOf(r).some((c) => c.mode === 'cada' && c.base === 'feita');
+    if (f0?.it.done) { const dn = f0.it.doneAt || td; if (r.lastDone !== dn) { r.lastDone = dn; dirty = true; } }
+    if (feita && f0 && !f0.it.done) { // a próxima só nasce quando esta for feita; se a regra mudou, a pendente vai para a data nova
+      const nx0 = nextOccs(r, td)[0];
+      if (nx0 && f0.it.day > td && f0.it.day !== nx0) { setDay(f0.it, nx0); r.next = nx0; tdirty = true; dirty = true; sendTask(f0.it); }
+      continue;
+    }
     const nx = nextOccs(r, td)[0] || null;
     if (r.next && r.next >= td && r.next !== nx) { // a regra mudou: a que ainda não foi feita sai
       const f2 = findItem(r.inst);
-      if (f2 && !f2.it.done) { f2.t.items.splice(f2.t.items.indexOf(f2.it), 1); savePage(f2.p); if (f2.it.nid) NT.queueArchive(f2.it.nid); }
+      if (f2 && !f2.it.done) { delTask(f2.it); tdirty = true; }
       r.next = null; r.inst = null; dirty = true;
     }
     if (!nx || r.next === nx) continue;
-    const p = getPage('d', nx), id = 'rc' + r.id.slice(0, 8) + nx.replace(/-/g, '');
-    if (!p.tiles.some((t) => (t.items || []).some((x) => x.id === id))) {
-      const t = dayList(p);
-      t.items.push({ id, text: r.text, cat: r.cat || S.cfg.cats[0]?.id, done: false, due: nx, created: td, props: {}, rec: r.id });
-      delete p.virtual; savePage(p);
-      NT.queueItem(p.id, t.id, id); // lista que manda sozinha para o Notion: a recorrente vai junto
-      r.inst = { pg: p.id, tile: t.id, item: id };
+    const id = 'rc' + r.id.slice(0, 8) + nx.replace(/-/g, '');
+    if (!taskById(id)) {
+      const it = newTask({ id, text: r.text, cat: r.cat || S.cfg.cats[0]?.id, day: nx, rec: r.id });
+      tdirty = true; sendTask(it); // vai para o Notion como qualquer tarefa
     }
+    r.inst = { item: id };
     r.next = nx; dirty = true;
   }
+  if (tdirty) saveTasks();
   if (dirty) saveCfg();
 }
 let recT = null;
@@ -415,14 +533,22 @@ function rtDue(r, ri, days) {
   if (ri.wd != null && ri.wd !== '') return days.find((k) => parse(k).getDay() === +ri.wd) || '';
   return (r.group || 'dia') === 'dia' || days.length === 1 ? days[0] : '';
 }
-const rtItems = (r, days) => (r.items || []).filter((ri) => String(ri.text || '').trim()).map((ri) => ({ id: uid(), text: ri.text, cat: ri.cat || S.cfg.cats[0]?.id, done: false, created: today(), props: {}, rid: ri.id, due: rtDue(r, ri, days) }));
 const rtShow = (r) => ({ showDue: (r.show || 'nada') !== 'nada', dueFmt: r.show === 'dia' ? 'wd' : '' });
+/** Tarefas de uma ocorrência da rotina (ex.: a semana de 30/11 da rotina RG). */
+const rtTasks = (r, gk) => S.tasks.filter((it) => it.rot?.r === r.id && it.rot.g === gk);
+/** Cria (uma vez) as tarefas de uma ocorrência na masterlist; a página 'rt-…' só marca que já foi criada. */
 function ensureInst(r, gk, k) {
   const id = rtId(r, gk);
-  if (!S.pages[id] || S.pages[id].del) savePage({ id, kind: 'rt', key: r.id + '|' + gk, rid: r.id, gk, tiles: [{ id: 'L', type: 'lista', ls: r.ls || 'check', title: r.name || 'Rotina', showTitle: true, ...rtShow(r), items: rtItems(r, rtDays(r, k || today())) }] });
+  if (S.pages[id] && !S.pages[id].del) return id;
+  if (!rtTasks(r, gk).length) {
+    const days = rtDays(r, k || today());
+    for (const ri of r.items || []) if (String(ri.text || '').trim()) sendTask(newTask({ text: ri.text, cat: ri.cat || S.cfg.cats[0]?.id, day: rtDue(r, ri, days), rot: { r: r.id, g: gk, i: ri.id } }));
+    saveTasks();
+  }
+  savePage({ id, kind: 'rt', key: r.id + '|' + gk, rid: r.id, gk, tiles: [] });
   return id;
 }
-function routineTile(r, gk) { return { id: 'rt-' + r.id.slice(0, 8), type: 'lista', w: 6, title: '', showTitle: true, items: [], link: { pg: rtId(r, gk), tile: 'L' }, rtid: r.id }; }
+function routineTile(r) { return { id: 'rt-' + r.id.slice(0, 8), type: 'tarefas', w: 6, title: '', showTitle: true, rtid: r.id }; }
 /** Põe nas páginas de dia as rotinas daquele dia (como grade ligada à lista da ocorrência). */
 function applyRoutines(p) {
   const rs = (S.cfg.rotinas || []).filter((r) => r.v === 2 && whenMatch(r, p.key));
@@ -434,50 +560,40 @@ function applyRoutines(p) {
     const gk = rtGroup(r, p.key);
     if (p.key < today() && !S.pages[rtId(r, gk)]) continue; // não cria rotina no passado
     ensureInst(r, gk, p.key);
-    p.tiles.push(routineTile(r, gk));
+    p.tiles.push(routineTile(r));
     seen.push(r.id); changed = true;
   }
   if (changed && !p.virtual) savePage(p);
 }
 /** Grade de rotina: aponta para a lista da ocorrência do grupo da página (num modelo, a de hoje). */
-function fixRtLink(p, t) {
-  const r = rotOf(t.rtid); if (!r) return false;
-  const k = ['t', 'x'].includes(p.kind) ? today() : ctxDay(p), gk = rtGroup(r, k), id = rtId(r, gk);
-  if (t.link?.pg === id) return false;
-  ensureInst(r, gk, k); t.link = { pg: id, tile: 'L' }; t.items ||= [];
-  return true;
-}
+
+/** Grades de rotina de versões antigas (lista ligada) viram visualizações de tarefas. */
 function fixRtTiles(p) {
-  let ch = false;
-  for (const t of p.tiles || []) if (t.rtid && fixRtLink(p, t)) ch = true;
-  if (ch && !p.virtual) savePage(p);
+  for (const t of p.tiles || []) if (t.rtid && t.type !== 'tarefas') { t.type = 'tarefas'; delete t.link; delete t.items; }
 }
 /** Pôr uma rotina numa página qualquer (mesmo fora dos dias dela). */
 function putRoutineTile(p, r) {
-  const gk = rtGroup(r, ctxDay(p)); ensureInst(r, gk, ctxDay(p));
-  p.tiles.push({ ...routineTile(r, gk), id: 'rt-' + uid() });
+  ensureInst(r, rtGroup(r, ctxDay(p)), ctxDay(p));
+  p.tiles.push({ ...routineTile(r), id: 'rt-' + uid() });
 }
 /** Depois de mudar a rotina: as ocorrências de hoje em diante acompanham (o que já foi feito fica). */
 function syncRoutine(r) {
-  const done = new Set();
+  const seen = new Set();
   for (const k of nextOccs(r, today(), 60, 400)) {
-    const id = rtId(r, rtGroup(r, k)); if (done.has(id)) continue; done.add(id);
-    const inst = S.pages[id]; if (!inst || inst.del) continue;
-    const t = inst.tiles[0], days = rtDays(r, k); t.ls = r.ls || 'check'; t.title = r.name || 'Rotina'; Object.assign(t, rtShow(r));
-    const by = new Map(t.items.filter((x) => x.rid).map((x) => [x.rid, x])), out = [];
+    const gk = rtGroup(r, k); if (seen.has(gk)) continue; seen.add(gk);
+    const inst = S.pages[rtId(r, gk)]; if (!inst || inst.del) continue;
+    const days = rtDays(r, k), by = new Map(rtTasks(r, gk).filter((x) => x.rot.i).map((x) => [x.rot.i, x]));
     for (const ri of r.items || []) {
       if (!String(ri.text || '').trim()) continue;
       const x = by.get(ri.id);
-      if (x) { x.text = ri.text; x.cat = ri.cat || x.cat; if (!x.done) x.due = rtDue(r, ri, days); out.push(x); by.delete(ri.id); }
-      else out.push({ id: uid(), text: ri.text, cat: ri.cat || S.cfg.cats[0]?.id, done: false, created: today(), props: {}, rid: ri.id, due: rtDue(r, ri, days) });
+      if (x) { by.delete(ri.id); const before = JSON.stringify(x); x.text = ri.text; x.cat = ri.cat || x.cat; if (!x.done) x.day = rtDue(r, ri, days); if (JSON.stringify(x) !== before) sendTask(x); }
+      else sendTask(newTask({ text: ri.text, cat: ri.cat || S.cfg.cats[0]?.id, day: rtDue(r, ri, days), rot: { r: r.id, g: gk, i: ri.id } }));
     }
-    for (const x of t.items) if (!x.rid || (by.has(x.rid) && x.done)) out.push(x);
-    t.items = out; savePage(inst);
+    for (const x of by.values()) if (!x.done) delTask(x); // item tirado da rotina (o que já foi feito fica)
   }
+  saveTasks();
 }
-function putRoutine(p, t, r) {
-  for (const ri of r.items || []) if (String(ri.text || '').trim()) addItem(p, t, ri.text, ri.cat || S.cfg.cats[0]?.id);
-}
+
 /** Rotinas antigas (tarefas fixas por dia da semana) viram tarefas recorrentes. */
 function migrateRot() {
   const old = (S.cfg.rotinas || []).filter((r) => r.v !== 2);
@@ -543,10 +659,25 @@ function getPage(kind, key) {
   fixRtTiles(p);
   return p;
 }
+/** Listas comuns ligadas ao mesmo banco do Notion mostram a mesma coisa: o que muda numa, muda nas outras. */
+function syncSameDb(p) {
+  for (const t of p.tiles || []) {
+    if (t.type !== 'lista' || !t.ndb || t.link) continue;
+    const js = JSON.stringify(t.items || []);
+    for (const q of Object.values(S.pages)) {
+      if (!q || q.del || !q.tiles || q === p) continue;
+      let ch = false;
+      for (const u of q.tiles) if (u.type === 'lista' && u.ndb === t.ndb && !u.link && JSON.stringify(u.items || []) !== js) { u.items = JSON.parse(js); ch = true; }
+      if (ch) savePage(q);
+    }
+    for (const u of p.tiles) if (u !== t && u.type === 'lista' && u.ndb === t.ndb && !u.link) u.items = JSON.parse(js);
+  }
+}
 function commit(p = cur) {
   if (p.kind === 't') { setTplFrom(p.key, nowKey(p.key), p.tiles); S.cfg.tpl[p.key] = p.tiles; return; }
   if (p.kind === 'x') { const m = (S.cfg.modelos || []).find((x) => x.id === p.key); if (m) { m.tiles = p.tiles; saveCfg(); } return; }
   delete p.virtual; savePage(p);
+  if (p.tiles?.some((t) => t.type === 'lista' && t.ndb)) syncSameDb(p);
 }
 let cT = null;
 function commitSoon(p = cur) { clearTimeout(cT); cT = setTimeout(() => commit(p), 400); }
@@ -580,48 +711,26 @@ function pageDays(p) {
   return out;
 }
 /** "Todas as tarefas dos dias": as tarefas de todas as listas das páginas dos dias (inclusive as vindas do Notion). */
-function gatherDays(p, v) {
-  const out = [], days = pageDays(p), inst = new Map();
-  for (const k of days) {
-    const dp = S.pages['d-' + k];
-    if (dp && !dp.del && srcLists(v)) for (const t of dp.tiles) if (t.type === 'lista' && !t.link && !t.rtid && !t.from) for (const it of t.items || []) out.push({ ...it, _src: dp.id + '|' + t.id, _day: k });
-    if (anyRot(v)) for (const r of (S.cfg.rotinas || []).filter((x) => x.v === 2 && rotOk(v, x.id) && whenMatch(x, k))) { const gk = rtGroup(r, k); if (k >= today() && !S.pages[rtId(r, gk)]) ensureInst(r, gk, k); const ip = S.pages[rtId(r, gk)]; if (ip && !ip.del) inst.set(ip.id, ip); }
-  }
-  // rotinas: as com dia entram no dia delas; as sem dia entram sem data (aparecem se o filtro da lista deixar)
-  const a = days[0], b = days.at(-1);
-  for (const ip of inst.values()) for (const it of ip.tiles[0]?.items || []) if (!it.due || (it.due >= a && it.due <= b)) out.push({ ...it, _src: ip.id + '|' + ip.tiles[0].id, _day: it.due || '' , _rot: true });
-  return out;
-}
+/** Primeiro e último dia que a página cobre. */
+function spanOf(p) { const ds = pageDays(p); return [ds[0], ds.at(-1)]; }
 /** O que aparece numa visualização: tarefas das listas (padrão: sim) e das rotinas (padrão: não; todas ou só algumas). */
 const srcLists = (v) => v?.srcLists !== false;
 // cada rotina se escolhe à parte (srcRotIds); "srcRot" sem lista é o formato antigo = todas
 const rotOk = (v, rid) => !!v && ((v.srcRotIds || []).includes(rid) || (!!v.srcRot && !v.srcRotIds?.length));
 const anyRot = (v) => !!v && ((v.srcRotIds || []).length > 0 || !!v.srcRot);
 /** Tarefas de rotina com dia próprio igual a key (as sem dia não aparecem em dia nenhum). */
-function rotItemsOn(key, v) {
-  const out = [];
-  if (!anyRot(v)) return out;
-  for (const r of (S.cfg.rotinas || []).filter((x) => x.v === 2 && rotOk(v, x.id))) {
-    let inst = S.pages[rtId(r, rtGroup(r, key))];
-    if ((!inst || inst.del) && key >= today() && whenMatch(r, key)) { ensureInst(r, rtGroup(r, key), key); inst = S.pages[rtId(r, rtGroup(r, key))]; } // de hoje em diante a lista da rotina já existe
-    if (!inst || inst.del) continue;
-    const t = inst.tiles[0];
-    for (const it of t?.items || []) if (it.due === key) out.push({ p: inst, t, it, rot: true });
-  }
-  return out;
+/** De hoje em diante, a ocorrência da rotina já existe (para aparecer nos calendários). */
+function rotEnsureOn(key, v) {
+  if (!anyRot(v) || key < today()) return;
+  for (const r of (S.cfg.rotinas || []).filter((x) => x.v === 2 && rotOk(v, x.id) && whenMatch(x, key))) ensureInst(r, rtGroup(r, key), key);
 }
+const okSrc = (v, it) => (it.rot ? rotOk(v, it.rot.r) : srcLists(v));
+/** Tarefas planejadas para o dia (as das rotinas só se a visualização pedir). */
 function dayItems(key, v) {
-  const p = S.pages['d-' + key];
-  const out = [];
-  if (p && !p.del && srcLists(v)) for (const t of p.tiles) if (t.type === 'lista' && !t.from && !t.link) for (const it of t.items || []) out.push({ p, t, it });
-  out.push(...rotItemsOn(key, v));
-  return out;
+  rotEnsureOn(key, v);
+  return S.tasks.filter((it) => it.day === key && !it.arq && okSrc(v, it)).map((it) => ({ p: TP, t: TT, it, rot: !!it.rot }));
 }
-function listTileOf(p) {
-  let t = p.tiles.find((x) => x.type === 'lista' && !x.link && !x.from && !x.rtid);
-  if (!t) { t = tile('lista', { title: 'Tarefas', showTitle: false }); p.tiles.unshift(t); }
-  return t;
-}
+
 
 // ---------------- itens ----------------
 const notionOk = (p) => !isT(p);
@@ -673,18 +782,10 @@ async function avisosClick(d) {
   render();
 }
 /** Tarefas de um dia: as da página do dia e as de qualquer outra página com data (prazo) nesse dia. */
+/** Tarefas de um dia: as planejadas para ele e as com prazo nele. */
 function dayTasks(k, v) {
-  const out = [], seen = new Set();
-  if (srcLists(v)) {
-    const own = S.pages['d-' + k];
-    if (own && !own.del) for (const t of own.tiles) if (t.type === 'lista' && !t.link && !t.from) for (const it of t.items || []) { seen.add(it.id); out.push({ p: own, t, it }); }
-    for (const p of Object.values(S.pages)) {
-      if (!p || p.del || p.id === 'd-' + k || !p.tiles || p.kind === 'rt') continue; // rotinas só quando a visualização pede
-      for (const t of p.tiles) if (t.type === 'lista' && !t.link && !t.from) for (const it of t.items || []) if (it.due === k && !seen.has(it.id)) { seen.add(it.id); out.push({ p, t, it }); }
-    }
-  }
-  for (const x of rotItemsOn(k, v)) if (!seen.has(x.it.id)) { seen.add(x.it.id); out.push(x); }
-  return out;
+  rotEnsureOn(k, v);
+  return S.tasks.filter((it) => (it.day === k || it.due === k) && !it.arq && okSrc(v, it)).map((it) => ({ p: TP, t: TT, it, rot: !!it.rot }));
 }
 /** Toque num dia do calendário: eventos do Google + tarefas do Ponto + ir para o dia. */
 function daySheet(k, tile) {
@@ -717,7 +818,7 @@ function daySheet(k, tile) {
   });
   function addHere(redraw) {
     const inp = SHEET?.bg.querySelector('[data-dsnew]'), tx = inp?.value.trim(); if (!tx) return;
-    const dp = getPage('d', k); addItem(dp, dayList(dp), tx, S.cfg.cats[0]?.id);
+    sendTask(newTask({ text: tx, day: k })); saveTasks();
     redraw(); setTimeout(() => SHEET?.bg.querySelector('[data-dsnew]')?.focus(), 30);
   }
   load(() => { if (SHEET) { const sh = SHEET.bg.querySelector('.sheet'); sh.innerHTML = draw(); } });
@@ -771,6 +872,13 @@ function eventSheet(k, ev, back, opts = {}) {
   });
 }
 // ---------------- exportar planilha ----------------
+/** Linhas da planilha de tarefas (masterlist ou um recorte dela). */
+function taskRows(list) {
+  const props = S.cfg.props;
+  const where = (it) => { if (it.rot) return 'Rotina ' + (rotOf(it.rot.r)?.name || ''); if (it.rec) return 'Recorrente'; const hp = S.pages[String(it.home || '').split('|')[0]]; return hp?.tiles ? pageName(hp) : it.nid ? 'Notion' : ''; };
+  return [['Tarefa', 'Símbolo', 'Concluída', 'Arquivada', 'Dia', 'Prazo', 'Concluída em', 'Criada em', 'Notas', 'Origem', 'No Notion', ...props.map((pr) => pr.name || 'Propriedade')],
+    ...list.map((it) => [it.text, catOf(it.cat).name, !!it.done, !!it.arq, it.day || '', it.due || '', it.doneAt || '', it.created || '', it.notes || '', where(it), it.nid ? 'sim' : '', ...props.map((pr) => { const v = it.props?.[pr.id]; return pr.type === 'check' ? !!v : v ?? ''; })])];
+}
 function exportSheet(opts = {}) {
   const now = new Date();
   let from = ymd(new Date(now.getFullYear(), now.getMonth(), 1)), to = today();
@@ -805,9 +913,13 @@ function exportSheet(opts = {}) {
     if (!opts.book) pages.sort((x, y) => (span(x)?.[0] || 'z').localeCompare(span(y)?.[0] || 'z'));
     const sheets = [];
     if (what.tarefas) {
-      const props = S.cfg.props;
-      const rows = [['Tipo de página', 'Página', 'Início da página', 'Grade', 'Símbolo', 'Tarefa', 'Concluída', 'Data', 'Concluída em', 'Criada em', 'Notas', ...props.map((pr) => pr.name || 'Propriedade')]];
-      for (const p of pages) for (const t of p.tiles || []) if (t.type === 'lista' && !t.link) for (const it of t.items || []) rows.push([KIND[p.kind], label(p), span(p)?.[0] || '', t.title || '', catOf(it.cat).name, it.text, !!it.done, it.due || '', it.doneAt || '', it.created || '', it.notes || '', ...props.map((pr) => { const v = it.props?.[pr.id]; return pr.type === 'check' ? !!v : pr.type === 'numero' && v !== '' && v != null && !isNaN(+v) ? +v : v ?? ''; })]);
+      const homeBook = (it) => { const hp = S.pages[String(it.home || '').split('|')[0]]; return hp?.kind === 'p' && books.has(bookOf(hp)?.id); };
+      const inR = (it) => { const k = it.day || it.due || it.created || ''; return k >= a && k <= b; };
+      sheets.push({ name: 'Tarefas', rows: taskRows(S.tasks.filter((it) => (opts.book ? homeBook(it) : inR(it) || homeBook(it)))) });
+      const rows = [['Tipo de página', 'Página', 'Início da página', 'Lista', 'Item', 'Marcado']];
+      for (const p of pages) for (const t of p.tiles || []) if (t.type === 'lista' && !t.link) for (const it of t.items || []) rows.push([KIND[p.kind], label(p), span(p)?.[0] || '', t.title || '', it.text, !!it.done]);
+      if (rows.length > 1) sheets.push({ name: 'Listas', rows });
+      if (false) for (const it of []) rows.push([KIND[p.kind], label(p), span(p)?.[0] || '', t.title || '', catOf(it.cat).name, it.text, !!it.done, it.due || '', it.doneAt || '', it.created || '', it.notes || '', ...props.map((pr) => { const v = it.props?.[pr.id]; return pr.type === 'check' ? !!v : pr.type === 'numero' && v !== '' && v != null && !isNaN(+v) ? +v : v ?? ''; })]);
       sheets.push({ name: 'Tarefas', rows });
     }
     if (what.textos) {
@@ -840,14 +952,193 @@ function exportSheet(opts = {}) {
 }
 /** Envia ao Notion o que a grade mostra (com o filtro dela). */
 function sendTile(p, t) {
-  const L = tgt(p, t);
-  const view2 = t.link ? { ...L.t, flt: t.flt, sort: t.sort } : L.t;
-  const items = visibleItems(view2, p);
-  if (!items.length) return toast('Nada para enviar com esse filtro.');
+  if (t.type === 'tarefas') {
+    const v = viewOf(t), items = visibleItems({ ...v, items: tasksFor(t, p) }, p);
+    if (!items.length) return toast('Nada para enviar com esse filtro.');
+    if (!NT.tasksConn()) return toast('Escolha o banco das tarefas em Ajustes › Notion.');
+    items.forEach((it) => NT.queueItem('tarefas', 'all', it.id, true));
+    NT.kick(50); toast(`${items.length} enviando ao Notion`); return;
+  }
+  const L = tgt(p, t), items = visibleItems(L.t, p);
+  if (!items.length || !NT.connFor(L.t)) return toast('Nada para enviar.');
   if (L.p.virtual) commit(L.p);
-  if (!L.t.ndb) toast('Esta grade não está ligada a um banco do Notion; vai para o banco padrão.');
   items.forEach((it) => NT.queueItem(L.p.id, L.t.id, it.id, true));
   NT.kick(50); toast(`${items.length} enviando ao Notion`);
+}
+/** Itens de uma lista comum viram tarefas da masterlist, presas a esta grade. */
+function listToTasks(p, t) {
+  const n = (t.items || []).length;
+  for (const it of t.items || []) newTask({ ...it, id: it.id, home: HOME(p, t), day: p.kind === 'd' ? p.key : it.day || '', created: it.created || today() });
+  if (n) { saveTasks(); S.tasks.slice(-n).forEach(sendTask); }
+  delete t.items;
+}
+/** Lista comum ligada a um banco do Notion: atualiza ao abrir (no máximo a cada 15 minutos). */
+const LIST_PULLED = {};
+function listAutoPull(p, t, force = false) {
+  const c = NT.connFor(t);
+  if (!c || isT(p) || !navigator.onLine || (!force && Date.now() - (LIST_PULLED[t.id] || 0) < 15 * 60000)) return;
+  LIST_PULLED[t.id] = Date.now();
+  (c.schema ? Promise.resolve() : NT.loadSchema(c, false))
+    .then(() => NT.pull(c, null, null, { tile: t, page: p }, c.pullConds, { mirror: true }))
+    .then((r) => { if (r.added || r.updated || r.removed) { commit(p); renderSoon(); } })
+    .catch((e) => console.warn('Notion (lista):', e.message));
+}
+// ---------------- masterlist: trazer as tarefas antigas ----------------
+// Antes, cada lista guardava as próprias tarefas. Agora todas vão para a masterlist; a grade vira uma visualização.
+const allTiles = (ts) => (ts || []).flatMap((t) => (t.inner ? [t, t.inner] : [t]));
+/** Lista antiga que guarda tarefas (e não uma lista comum de itens). strict: depois da migração, só o que é claramente antigo. */
+function legacyTaskList(p, t, strict) {
+  if (t.type !== 'lista' || t.link) return false;
+  if (t.rtid || t.from === 'dias' || (t.ls || 'simbolos') === 'simbolos') return true;
+  if (strict) return false;
+  return p.kind === 'd' || p.kind === 'rt' || !!t.ndb || (t.items || []).some((it) => it.nid);
+}
+let migO = 0;
+function pushOldTask(it, o) {
+  if (taskById(it.id)) return;
+  const x = { ...it, ...o }; delete x.rid; delete x._src; delete x._day;
+  x.created ||= today(); x.b = x.created.slice(0, 7); x.o = (migO ||= Date.now() - 1e7) + S.tasks.length;
+  x.day ||= ''; x.due ||= ''; x.props ||= {};
+  S.tasks.push(x);
+}
+/** Converte uma página: tarefas para a masterlist, listas de tarefas viram grades de Tarefas. */
+function migratePage(p, strict, cnt, firstOwn = new Set()) {
+  if (!p || p.del || !p.tiles) return false;
+  let ch = false;
+  if (p.kind === 'rt') {
+    for (const t of p.tiles) for (const it of t.items || []) pushOldTask(it, { day: it.due || '', due: '', rot: { r: p.rid, g: p.gk, i: it.rid } });
+    if (p.tiles.length) { p.tiles = []; ch = true; }
+    return ch;
+  }
+  for (const t of allTiles(p.tiles)) {
+    if (t.type !== 'lista') continue;
+    if (t.rtid) { t.type = 'tarefas'; delete t.link; delete t.items; ch = true; continue; }
+    if (t.link) { const sp = S.pages[t.link.pg], st = sp?.tiles && allTiles(sp.tiles).find((x) => x.id === t.link.tile); if (st && (st.type === 'tarefas' || legacyTaskList(sp, st, strict))) { t.type = 'tarefas'; t.scope = 'aqui'; t.homeRef = t.link.pg + '|' + t.link.tile; delete t.link; delete t.items; ch = true; } continue; }
+    if (!legacyTaskList(p, t, strict)) continue;
+    if (t.ndb && cnt) cnt.set(t.ndb, (cnt.get(t.ndb) || 0) + 1);
+    for (const it of t.items || []) pushOldTask(it, { day: p.kind === 'd' ? p.key : it.day || '', home: p.id + '|' + t.id });
+    if (t.from === 'dias') t.scope = 'dia';
+    else if (p.kind === 'd') { t.scope = !firstOwn.has(p.id) || filtered(t) ? 'dia' : 'aqui'; firstOwn.add(p.id); }
+    else t.scope = 'aqui';
+    t.type = 'tarefas'; delete t.items; delete t.from; delete t.ndb; delete t.rot;
+    ch = true;
+  }
+  return ch;
+}
+function migrateTpl(tiles, kind, cnt) {
+  for (const t of allTiles(tiles)) {
+    if (t.type !== 'lista') continue;
+    if (t.rtid) { t.type = 'tarefas'; delete t.link; delete t.items; continue; }
+    if (t.link || (t.items || []).length) continue; // modelo com itens escritos fica lista comum
+    if (t.from === 'dias' || kind === 'dia' || (t.ls || 'simbolos') === 'simbolos' || t.ndb) {
+      if (t.ndb && cnt) cnt.set(t.ndb, (cnt.get(t.ndb) || 0) + 1);
+      t.scope = t.from === 'dias' || kind === 'dia' ? 'dia' : 'aqui';
+      t.type = 'tarefas'; delete t.items; delete t.from; delete t.ndb; delete t.rot;
+    }
+  }
+}
+function migrateMaster() {
+  if (S.cfg.mlv >= 1) return;
+  const cnt = new Map(), firstOwn = new Set();
+  for (const p of Object.values(S.pages)) if (migratePage(p, false, cnt, firstOwn)) savePage(p);
+  for (const kn of Object.keys(S.cfg.tpl || {})) migrateTpl(S.cfg.tpl[kn], kn, cnt);
+  for (const kn of Object.keys(S.cfg.tplv || {})) for (const v of S.cfg.tplv[kn] || []) migrateTpl(v.tiles, kn, cnt);
+  for (const m of S.cfg.modelos || []) migrateTpl(m.tiles, m.kind || 'dia', cnt);
+  for (const L of S.cfg.plists || []) if (L.tpl) migrateTpl(L.tpl, 'periodo', cnt);
+  const n = S.cfg.notion;
+  if (n && !n.tasks && (n.dbs || []).length) n.tasks = [...cnt].sort((a, b) => b[1] - a[1])[0]?.[0] || (n.dbs.length === 1 ? n.dbs[0].id : n.def || n.dbs[0].id);
+  for (const r of S.cfg.recorrentes || []) if (r.inst?.item) r.inst = { item: r.inst.item };
+  S.cfg.mlv = 1;
+  saveTasks(); saveCfg();
+}
+/** A propriedade "Arquivo" (caixinha) que você criou vira o campo próprio das tarefas. */
+function migrateArq() {
+  if (S.cfg.arqv >= 1 || !(S.cfg.mlv >= 1)) return;
+  const pr = S.cfg.props.find((x) => /^arquiv/i.test(String(x.name || '').trim()) && x.type === 'check');
+  if (pr) {
+    const k = 'p:' + pr.id;
+    for (const it of S.tasks) { if (it.props?.[pr.id]) it.arq = true; if (it.props) delete it.props[pr.id]; }
+    const fixConds = (cs) => (cs || []).forEach((c) => { if (c.k === k) { c.k = 'arq'; c.v = c.v === '0' ? '0' : '1'; delete c.op; } });
+    const fixTile = (t) => {
+      if (t.showProps) t.showProps = t.showProps.filter((x) => x !== pr.id);
+      if (t.flt?.pf && pr.id in t.flt.pf) { const v = t.flt.pf[pr.id]; delete t.flt.pf[pr.id]; if (v === '1') t.flt.arq = 'so'; }
+      fixConds(t.flt?.more); (t.crules || []).forEach((r) => fixConds(r.conds));
+    };
+    const tilesAll = (ts) => allTiles(ts).forEach(fixTile);
+    for (const p of Object.values(S.pages)) if (p?.tiles) { tilesAll(p.tiles); savePage(p); }
+    for (const kn of Object.keys(S.cfg.tpl || {})) tilesAll(S.cfg.tpl[kn]);
+    for (const kn of Object.keys(S.cfg.tplv || {})) for (const v of S.cfg.tplv[kn] || []) tilesAll(v.tiles);
+    for (const m of S.cfg.modelos || []) tilesAll(m.tiles);
+    for (const c of S.cfg.notion?.dbs || []) { for (const m of c.map || []) if (m.f === k) m.f = 'arq'; for (const r of c.rules || []) { if (r.f === k) r.f = 'arq'; for (const q of r.more || []) if (q.f === k) q.f = 'arq'; } }
+    S.cfg.props = S.cfg.props.filter((x) => x !== pr);
+    saveTasks();
+  }
+  S.cfg.arqv = 1; saveCfg();
+}
+function startMaster() {
+  try { migrateMaster(); } catch (e) { console.error('migração da masterlist', e); }
+  try { migrateArq(); } catch (e) { console.error('migração do Arquivo', e); }
+}
+// Com conta: espera a primeira sincronização (para não converter uma cópia velha); sem conta: converte já.
+on('synced', () => { if (!(S.cfg.mlv >= 1) || !(S.cfg.arqv >= 1)) { startMaster(); renderSoon(); } });
+setTimeout(() => { if (!(S.cfg.mlv >= 1) || !(S.cfg.arqv >= 1)) { startMaster(); renderSoon(); } }, 30000); // sem rede por muito tempo: converte assim mesmo
+// páginas que chegam de um aparelho ainda não atualizado
+on('change', (k) => { if (S.cfg.mlv >= 1 && typeof k === 'string' && k.startsWith('pg:')) { const pg = S.pages[k.slice(3)]; if (migratePage(pg, true)) { savePage(pg); saveTasks(); } } });
+// ---------------- masterlist ----------------
+// Todas as tarefas moram numa lista só (S.tasks). Uma grade de Tarefas é só um jeito de olhar para ela.
+const TT = TP.tiles[0];
+const HOME = (p, t) => p.id + '|' + t.id;
+let lastO = 0;
+function newTask(o = {}) {
+  const td = today();
+  const it = { id: uid(), text: '', cat: S.cfg.cats[0]?.id, done: false, created: td, props: {}, day: '', due: '', ...o };
+  it.o = lastO = Math.max(Date.now(), lastO + 1, (S.tasks.at(-1)?.o || 0) + 1);
+  it.b = String(it.created || td).slice(0, 7);
+  S.tasks.push(it);
+  return it;
+}
+const taskById = (id) => S.tasks.find((x) => x.id === id);
+const sendTask = (it) => NT.queueItem('tarefas', 'all', it.id);
+function delTask(it) { const i = S.tasks.indexOf(it); if (i >= 0) S.tasks.splice(i, 1); if (it.nid) NT.queueArchive(it.nid); }
+/** Muda o dia de uma tarefa (o prazo acompanha quando era o mesmo dia). */
+function setDay(it, k) { if (it.due && it.due === it.day) it.due = k; it.day = k; }
+/** Configuração de uma grade de Tarefas; ligada a outra, usa a visualização dela. */
+function viewOf(t) { const s = t.link && src(t); return s && s.t.type === 'tarefas' ? { ...s.t, id: t.id, link: t.link, _home: HOME(s.p, s.t) } : t; }
+/** Quais tarefas a grade olha: as do dia/período da página, as criadas nela, todas, ou as de uma rotina. */
+function scopeOf(v, p) { if (v.rtid) return 'rot'; return v.scope || (p?.kind === 'p' ? 'aqui' : 'dia'); }
+function tasksFor(t, p) {
+  if (!p || isT(p)) return [];
+  const v = viewOf(t), sc = scopeOf(v, p);
+  if (sc === 'rot') {
+    const r = rotOf(v.rtid); if (!r) return [];
+    const k = ctxDay(p), gk = rtGroup(r, k);
+    if (k >= today()) ensureInst(r, gk, k);
+    return rtTasks(r, gk);
+  }
+  if (sc === 'aqui') { const h = v.homeRef || v._home || HOME(p, t); return S.tasks.filter((it) => it.home === h); }
+  if (sc === 'todas') return S.tasks.filter((it) => okSrc(v, it));
+  const [a, b] = spanOf(p);
+  // tarefas presas a outra grade "só as criadas nela" desta página não se repetem aqui
+  const pinned = new Set(p.tiles.filter((x) => x.type === 'tarefas' && x !== t && x.scope === 'aqui' && !x.homeRef).map((x) => HOME(p, x)));
+  let rg = null; // rotinas sem dia aparecem nas páginas que cobrem vários dias (semana, mês…)
+  if (a !== b && anyRot(v)) { rg = new Set(); const rs = (S.cfg.rotinas || []).filter((r) => r.v === 2 && rotOk(v, r.id)); for (const k of pageDays(p)) for (const r of rs) rg.add(r.id + '|' + rtGroup(r, k)); }
+  return S.tasks.filter((it) => {
+    if (!okSrc(v, it)) return false;
+    if (it.day) return it.day >= a && it.day <= b && !pinned.has(it.home);
+    return !!(rg && it.rot && rg.has(it.rot.r + '|' + it.rot.g));
+  });
+}
+/** Tarefa nova criada numa grade de Tarefas: nasce com o dia da página (ou presa à grade) e com o que o filtro pede. */
+function addTaskIn(t, p, text, cat) {
+  const v = viewOf(t), sc = scopeOf(v, p), o = { text, cat };
+  if (sc === 'rot') { const r = rotOf(v.rtid); if (r) { const k = ctxDay(p); o.rot = { r: r.id, g: rtGroup(r, k) }; if (v.rday === 'dia' || p.kind === 'd') o.day = k; } }
+  else if (sc === 'aqui') o.home = v.homeRef || v._home || HOME(p, t);
+  else { const [a, b] = spanOf(p); o.home = HOME(p, t); o.day = sc === 'dia' ? (a <= today() && today() <= b ? today() : a) : ''; if (p.kind === 'd') o.day = p.key; }
+  if (!o.home && !isT(p)) o.home = HOME(p, t);
+  const it = newTask(o);
+  inheritFilter(it, v.rday && v.rday !== 'todas' && !v.flt?.due ? { ...(v.flt || {}), due: '' } : v.flt);
+  saveTasks(); sendTask(it);
+  return it;
 }
 function addItem(p, t, text, cat, flt) {
   const it = { id: uid(), text, cat, done: false, created: today(), props: {} };
@@ -867,20 +1158,15 @@ function removeItem(p, t, it) {
   toast('Apagado', 'desfazer', () => { it.nid = ''; t.items.splice(i, 0, it); commit(p); if (notionOk(p)) NT.queueItem(p.id, t.id, it.id); render(); });
 }
 /** Tarefas não feitas dos últimos 30 dias (sem recorrentes, que se renovam, e sem compromissos, que não se marcam). */
+/** Tarefas não feitas dos últimos 30 dias (sem rotinas e recorrentes, que se renovam, e sem compromissos, que não se marcam). */
 function pendingPast() {
-  const td = today(), out = [];
-  for (let i = 1; i <= 30; i++) {
-    const k = ymd(addDays(parse(td), -i)), p = S.pages['d-' + k];
-    if (!p || p.del) continue;
-    for (const t of p.tiles) if (t.type === 'lista' && !t.link && !t.from && !t.rtid) for (const it of t.items || []) if (!it.done && !it.rec && !catOf(it.cat).fix) out.push({ p, t, it, k });
-  }
-  return out;
+  const td = today(), a = ymd(addDays(parse(td), -30));
+  return S.tasks.filter((it) => it.day && it.day < td && it.day >= a && !it.done && !it.arq && !it.rec && !it.rot && !catOf(it.cat).fix)
+    .map((it) => ({ p: TP, t: TT, it, k: it.day })).sort((x, y) => y.k.localeCompare(x.k));
 }
 function bringToToday(list) {
-  const tp = getPage('d', today()), tt = listTileOf(tp), touched = new Set([tp]);
-  for (const { p, t, it } of list) { const i = t.items.indexOf(it); if (i < 0) continue; t.items.splice(i, 1); touched.add(p); tt.items.push(it); }
-  touched.forEach((p) => commit(p));
-  for (const { it } of list) NT.queueItem(tp.id, tt.id, it.id);
+  for (const { it } of list) { setDay(it, today()); sendTask(it); }
+  saveTasks();
 }
 function pendSheet() {
   const all = pendingPast(), sel = new Set(all.map((x) => x.it.id));
@@ -905,13 +1191,10 @@ function pendBanner(p) {
   return `<div class="pend"><span class="grow">${n} ${n === 1 ? 'tarefa não feita' : 'tarefas não feitas'} de dias anteriores</span><button class="lk" data-pendpick>escolher</button><button class="chipb" data-pendall>Trazer para hoje</button><button class="ib sm" data-pendno aria-label="Deixar onde estão">×</button></div>`;
 }
 function migrate(p, t, it) {
-  const next = ymd(addDays(parse(p.key), 1));
-  t.items.splice(t.items.indexOf(it), 1); commit(p);
-  const np = getPage('d', next), nt = listTileOf(np);
-  it.done = false; it.doneAt = '';
-  nt.items.push(it); commit(np);
-  NT.queueItem(np.id, nt.id, it.id);
-  toast('Levado para amanhã');
+  const next = ymd(addDays(parse(it.day && it.day >= today() ? it.day : today()), 1));
+  setDay(it, next); it.done = false; it.doneAt = '';
+  commit(p); NT.queueItem(p.id, t.id, it.id);
+  toast('Levada para ' + fmtShort(next));
 }
 
 // ---------------- render ----------------
@@ -920,6 +1203,7 @@ const BAR_ICONS = {
   casa: '<path d="M4.5 10.5 12 4.5l7.5 6V19a.5.5 0 0 1-.5.5h-4.5v-5h-5v5H5a.5.5 0 0 1-.5-.5Z"/>',
   ajustes: '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
   busca: '<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4.5 4.5"/>',
+  tarefas: '<path d="M10 7h9M10 12h9M10 17h9"/><path d="m4.5 7 1.2 1.2L7.8 6M4.5 12l1.2 1.2L7.8 11"/><circle cx="6" cy="17" r="1.3"/>',
   dia: '<circle cx="12" cy="12" r="3.8"/><path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6 18 18M6 18l1.4-1.4M16.6 7.4 18 6"/>',
   semana: '<rect x="4" y="5.5" width="16" height="13" rx="2"/><path d="M4 9.5h16M8 9.5v9M12 9.5v9M16 9.5v9"/>',
   mes: '<rect x="4" y="5.5" width="16" height="14" rx="2"/><path d="M4 9.5h16M8 3.5v4M16 3.5v4"/><path d="M8 13h.01M12 13h.01M16 13h.01M8 16.5h.01M12 16.5h.01" stroke-width="2.2"/>',
@@ -935,13 +1219,14 @@ function barInfo(k) {
   if (k.startsWith('f:')) { const p = S.pages[k.slice(2)]; return p && !p.del ? { href: '#f/' + p.id, label: p.title || 'Folha', icon: 'folha' } : null; }
   if (k.startsWith('r:')) { const L = plist(k.slice(2)); return L ? { href: '#periodo/' + L.id, label: L.name || 'Período', icon: 'ano' } : null; }
   if (k.startsWith('c:')) { const b = S.cfg.books.find((x) => x.id === k.slice(2)); return b ? { href: '#c/' + b.id, label: b.name, icon: 'caderno' } : null; }
-  return { casa: { href: '#casa', label: 'Casa', icon: 'casa' }, dia: { href: '#dia', label: 'Dia', icon: 'dia' }, semana: { href: '#semana', label: 'Semana', icon: 'semana' }, mes: { href: '#mes', label: 'Mês', icon: 'mes' }, ano: { href: '#ano', label: 'Ano', icon: 'ano' }, ajustes: { href: '#ajustes', label: 'Ajustes', icon: 'ajustes' }, busca: { href: '#busca', label: 'Buscar', icon: 'busca' } }[k] || null;
+  return { casa: { href: '#casa', label: 'Casa', icon: 'casa' }, dia: { href: '#dia', label: 'Dia', icon: 'dia' }, semana: { href: '#semana', label: 'Semana', icon: 'semana' }, mes: { href: '#mes', label: 'Mês', icon: 'mes' }, ano: { href: '#ano', label: 'Ano', icon: 'ano' }, ajustes: { href: '#ajustes', label: 'Ajustes', icon: 'ajustes' }, busca: { href: '#busca', label: 'Buscar', icon: 'busca' }, tarefas: { href: '#tarefas', label: 'Tarefas', icon: 'tarefas' } }[k] || null;
 }
 const barIcon = (e, info) => { const ic = e.icon || info.icon; return BAR_ICONS[ic] ? biSvg(ic) : `<span class="barsym">${svg(ic, '#1d1c1a', false, 22)}</span>`; };
 function barKey() {
   if (R.view === 'casa') return ['casa'];
   if (R.view === 'ajustes') return ['ajustes'];
   if (R.view === 'busca') return ['busca'];
+  if (R.view === 'tarefas') return ['tarefas'];
   if (R.view === 'caderno') return ['c:' + R.key, 'casa'];
   if (R.view === 'page') {
     if (R.kind === 'p') { const b = S.cfg.books.find((x) => x.sheets.includes(R.key)); return ['f:' + R.key, b ? 'c:' + b.id : '', 'casa']; }
@@ -972,7 +1257,7 @@ function barSettingsHTML() {
   const sheets = S.cfg.books.flatMap((b) => b.sheets.map((id) => S.pages[id]).filter((p) => p && !p.del).map((p) => opt('f:' + p.id, b.name + ' › ' + (p.title || 'Sem título')))).join('');
   return `<section class="set"><h2>Barra de baixo</h2><p class="muted">Até 7 atalhos, na ordem da barra.</p>${rows}
     ${list.length < 7 ? `<select data-baradd aria-label="Adicionar à barra"><option value="">+ adicionar à barra…</option>
-      <optgroup label="Páginas">${opt('casa', 'Casa')}${opt('dia', 'Dia (hoje)')}${opt('semana', 'Semana')}${opt('mes', 'Mês')}${opt('ano', 'Ano')}${opt('busca', 'Buscar')}${opt('ajustes', 'Ajustes')}</optgroup>
+      <optgroup label="Páginas">${opt('casa', 'Casa')}${opt('dia', 'Dia (hoje)')}${opt('semana', 'Semana')}${opt('mes', 'Mês')}${opt('ano', 'Ano')}${opt('tarefas', 'Tarefas (masterlist)')}${opt('busca', 'Buscar')}${opt('ajustes', 'Ajustes')}</optgroup>
       ${PLISTS().length ? `<optgroup label="Períodos">${PLISTS().map((L) => opt('r:' + L.id, L.name || 'Períodos')).join('')}</optgroup>` : ''}
       <optgroup label="Cadernos">${S.cfg.books.map((b) => opt('c:' + b.id, b.name)).join('')}</optgroup>
       <optgroup label="Folhas">${sheets}</optgroup></select>` : '<p class="muted">A barra cabe até 7 itens.</p>'}
@@ -1002,6 +1287,7 @@ function render(force) {
   else if (R.view === 'casa') { document.body.classList.remove('fitpage'); view.innerHTML = casaHTML(); }
   else if (R.view === 'caderno') document.body.classList.remove('fitpage'), view.innerHTML = bookHTML(S.cfg.books.find((x) => x.id === R.key));
   else if (R.view === 'ajustes') { document.body.classList.remove('fitpage'); view.innerHTML = settingsView(); }
+  else if (R.view === 'tarefas') { document.body.classList.remove('fitpage'); view.innerHTML = masterHTML(); }
   else if (R.view === 'busca') { document.body.classList.remove('fitpage'); view.innerHTML = searchView(); setTimeout(() => { const i = view.querySelector('[data-sq2]'); if (i && !SQ) i.focus(); }, 50); }
   snapSoon();
 }
@@ -1382,7 +1668,8 @@ async function hashPw(salt, pw) {
 }
 /** Valores iniciais de cada tipo de grade. */
 function initType(t) {
-  if (t.type === 'lista') t.items ||= [];
+  if (t.type === 'lista') { t.items ||= []; t.ls ||= 'check'; }
+  if (t.type === 'tarefas') { delete t.items; delete t.from; }
   if (t.type === 'texto' && t.text == null) t.text = '';
   if (t.type === 'habitos') { t.habits ||= S.cfg.habits.map((h) => h.id); t.period ||= 'dia'; }
   if (t.type === 'contador') { t.counters ||= (S.cfg.counters || []).map((c) => c.id); t.cper ||= 'sempre'; }
@@ -1454,14 +1741,16 @@ function tileHTML(lt, lp) {
   if (lt.type === 'mes' && lt.cview === 'dia') { lt.type = 'agenda'; delete lt.cview; } // a agenda do dia virou um tipo próprio
   const S2 = src(lt), t0 = S2 ? S2.t : lt, p = S2 ? S2.p : lp;
   // a grade ligada usa o conteúdo da original, mas tamanho e título próprios
-  const t = S2 ? { ...t0, id: lt.id, w: lt.w, h: lt.h, ov: lt.ov, title: lt.title || t0.title, showTitle: lt.showTitle, tsz: lt.tsz, tf: lt.tf, tb: lt.tb, ti: lt.ti, tc: lt.tc, items: t0.items, link: lt.link, flt: lt.flt, crules: lt.crules, rday: lt.rday, rtid: lt.rtid, sort: lt.sort, showProps: lt.showProps ?? t0.showProps, doneLast: lt.doneLast, cper: lt.cper || t0.cper, cavg: lt.cavg, chist: lt.chist } : lt;
+  let t = S2 ? { ...t0, id: lt.id, w: lt.w, h: lt.h, ov: lt.ov, title: lt.title || t0.title, showTitle: lt.showTitle, tsz: lt.tsz, tf: lt.tf, tb: lt.tb, ti: lt.ti, tc: lt.tc, items: t0.items, link: lt.link, flt: lt.flt, crules: lt.crules, rday: lt.rday, rtid: lt.rtid, sort: lt.sort, showProps: lt.showProps ?? t0.showProps, doneLast: lt.doneLast, cper: lt.cper || t0.cper, cavg: lt.cavg, chist: lt.chist } : lt;
+  if (t.type === 'tarefas' && t.rtid && !t.title) t = { ...t, title: rotOf(t.rtid)?.name || 'Rotina' }; // a grade de rotina leva o nome da rotina
   const w = Math.min(lt._cols || 6, Math.max(1, Math.round(+t.w || lt._cols || 6))), h = +t.h || 0;
   const tog = !!lt.tog && !lt._innert && !lt.isInner, coll = tog && !!lt.coll && !editing;
   const tname = t.title || cap(TYPE_NAME[t.type] || 'grade');
   const title = tog ? `<h2 class="tt tglt ts-${t.tsz || 'm'}${t.tf === 'serif' ? ' serif' : ''}" style="${styleOf(t.tb, t.ti, t.tc)}"><button class="tgl" data-tgl aria-expanded="${!lt.coll}" aria-label="${lt.coll ? 'Abrir' : 'Recolher'}: ${esc(tname)}"><span>${esc(tname)}</span><i class="chev" aria-hidden="true">${ICON.r}</i></button></h2>`
     : t.showTitle && t.title ? `<h2 class="tt ts-${t.tsz || 'm'}${t.tf === 'serif' ? ' serif' : ''}" style="${styleOf(t.tb, t.ti, t.tc)}">${esc(t.title)}</h2>` : '';
   let body = '';
-  if (t.type === 'lista') body = listHTML(t, p, lp);
+  if (t.type === 'lista') { body = listHTML(t, p, lp); if (lt.ndb && !S2) listAutoPull(lp, lt); }
+  else if (lt.type === 'tarefas') body = listHTML(lt, lp, lp);
   else if (t.type === 'texto') body = `<textarea class="ta${textCls(t)}" data-ta rows="2" style="${styleOf(t.xb, t.xi, t.xc)}" placeholder="${esc(!title && t.title ? t.title : 'Escreva…')}" aria-label="${esc(t.title || 'Texto')}">${esc(t.text)}</textarea>`;
   else if (t.type === 'mes') body = monthHTML(t, p);
   else if (t.type === 'agenda') body = dayCalHTML(t, p);
@@ -1478,12 +1767,13 @@ function tileHTML(lt, lp) {
   else if (t.type === 'carta') body = cartaHTML(t, lp);
   if (lt.link && !S2) body = `<p class="muted">A grade ligada foi apagada. ${editing ? 'Toque em ⋯ para desligar.' : ''}</p>`;
   if (coll) return `<section class="tile coll ty-${t.type}${lt.coll ? ' isc' : ''}" data-tile="${t.id}" data-xh="${h || 0}" style="--w:${w};--fw:${h || 2};">${title}</section>`;
-  if (S2 && editing && !lt.rtid) body = `<button class="lk linkb" data-golink>ligada a: ${esc(linkLabel(S2.p, S2.t))} ›</button>` + body;
+  if (lt.type === 'tarefas' && editing) body = `<p class="linkb muted">${esc(scopeLine(lt, lp))}</p>` + body;
+  else if (S2 && editing && !lt.rtid) body = `<button class="lk linkb" data-golink>ligada a: ${esc(linkLabel(S2.p, S2.t))} ›</button>` + body;
   else if (S2 && editing && lt.rtid) body = `<p class="linkb muted">rotina · ${esc({ dia: 'lista só deste dia', semana: 'mesma lista na semana', mes: 'mesma lista no mês' }[rotOf(lt.rtid)?.group || 'dia'] || 'mesma lista no período')}</p>` + body;
   const ov = h ? (t.ov || 'rola') : 'cresce';
   const zoomed = ZOOM === t.id;
   const fitW = lt.fitW || 'quebra', scale = fitW === 'encolhe' || (h && ov === 'encolhe');
-  return `<section class="tile${lt._innert || lt.isInner ? ' innert' : ''}${tog ? ' cantgl' + (lt.coll ? ' isc' : '') : ''} ty-${t.type}${t.type === 'lista' && ADDING === lt.id ? ' adding' : ''}${h ? ' fixh ov-' + ov : ''}${editing ? ' ed' : ''}${zoomed ? ' zoomed' : ''}${scale ? ' scalefit' : ''}${fitW === 'rola' ? ' xscroll' : ''}${fitW === 'encolhe' ? ' wfit' : ''}${hasCompact(t) ? ' cp-' + (lt.compact || 'auto') : ''}${lt.fitAlign === 'centro' ? ' fcenter' : ''}${lt.fitAlignH === 'centro' ? ' hcenter' : ''}${fitW === 'quebra' ? ' wfill' : ''}" data-tile="${t.id}" style="--w:${w};${h ? `--h:${h};` : ''}--fw:${h || 2};">
+  return `<section class="tile${lt._innert || lt.isInner ? ' innert' : ''}${tog ? ' cantgl' + (lt.coll ? ' isc' : '') : ''} ty-${t.type}${(t.type === 'lista' || t.type === 'tarefas') && ADDING === lt.id ? ' adding' : ''}${h ? ' fixh ov-' + ov : ''}${editing ? ' ed' : ''}${zoomed ? ' zoomed' : ''}${scale ? ' scalefit' : ''}${fitW === 'rola' ? ' xscroll' : ''}${fitW === 'encolhe' ? ' wfit' : ''}${hasCompact(t) ? ' cp-' + (lt.compact || 'auto') : ''}${lt.fitAlign === 'centro' ? ' fcenter' : ''}${lt.fitAlignH === 'centro' ? ' hcenter' : ''}${fitW === 'quebra' ? ' wfill' : ''}" data-tile="${t.id}" style="--w:${w};${h ? `--h:${h};` : ''}--fw:${h || 2};">
     ${editing ? `<button class="tmenu" data-tmenu aria-label="Ajustar grade">${ICON.dots}</button><button class="tgrip" data-tgrip aria-label="Arrastar para mover">${ICON.grip}</button><span class="rz rz-r" data-rz="r" aria-hidden="true"></span><span class="rz rz-b" data-rz="b" aria-hidden="true"></span><span class="rz rz-c" data-rz="c" aria-hidden="true"></span>` : ''}${zoomed ? `<button class="tmenu" data-unzoom aria-label="Fechar">${ICON.ok}</button>` : ''}${!editing && lt.sendBtn && t.type === 'lista' && NT.ready() ? `<button class="tsendb" data-tsendb aria-label="Enviar ao Notion o que esta grade mostra" title="Enviar ao Notion">${ICON.send || '↗'}</button>` : ''}${title}<div class="tb">${scale ? `<div class="tbi">${body}</div>` : body}</div>${h && ov === 'ampliar' && !zoomed ? `<button class="zoomb" data-zoom aria-label="Ampliar grade">${ICON.zoom}</button>` : ''}</section>`;
 }
 
@@ -1561,11 +1851,12 @@ function dueMatch(f, it, p) {
   return true;
 }
 /** Condições combináveis: cada uma pode ser invertida (não); "e" junta, "ou" começa outra alternativa. */
-const DATE_K = { data: 'due', concl: 'doneAt', criada: 'created' };
+const DATE_K = { data: 'due', dia: 'day', concl: 'doneAt', criada: 'created' };
 function condTest(c, it, p) {
   let x = true;
   if (DATE_K[c.k]) { const v = String(it[DATE_K[c.k]] || '').slice(0, 10); x = dueMatch({ due: c.v || 'com', d1: c.d1, d2: c.d2 }, { ...it, due: v }, p); }
   else if (c.k === 'estado') x = c.v === 'feitas' ? !!it.done : !it.done;
+  else if (c.k === 'arq') x = c.v === '0' ? !it.arq : !!it.arq;
   else if (c.k === 'simbolo') x = !c.v || it.cat === c.v;
   else if (c.k === 'texto') x = String(it.text || '').toLowerCase().includes(String(c.v || '').toLowerCase());
   else if (c.k?.startsWith('p:')) {
@@ -1592,10 +1883,11 @@ const CR_GRAY = '#a09b91';
 function visibleItems(t, p = cur) {
   const f = t.flt || {}, td = today(), wk = pullBounds().map(ymd);
   let list = t.items.filter((it) => {
+    if (t.type === 'tarefas' && (f.arq === 'so' ? !it.arq : f.arq !== 'mostrar' && it.arq)) return false; // arquivadas
     if (f.due && dueMatch(f, it, p) === !!f.dnot) return false;
     if (!condsMatch(f.more, it, p)) return false;
-    if (t.rday === 'dia' && it.due !== ctxDay(p)) return false;
-    if (t.rday === 'diasem' && it.due && it.due !== ctxDay(p)) return false;
+    if (t.rday === 'dia' && (it.day || it.due) !== ctxDay(p)) return false;
+    if (t.rday === 'diasem' && (it.day || it.due) && (it.day || it.due) !== ctxDay(p)) return false;
     if (f.st === 'afazer' && it.done) return false;
     if (f.st === 'feitas' && !it.done) return false;
     if (f.cats?.length && !f.cats.includes(it.cat)) return false;
@@ -1605,7 +1897,7 @@ function visibleItems(t, p = cur) {
   });
   const so = t.sort || 'manual', ci = new Map(S.cfg.cats.map((c, i) => [c.id, i]));
   const cmp = {
-    prazo: (a, b) => (a.due || '9999') < (b.due || '9999') ? -1 : (a.due || '9999') > (b.due || '9999') ? 1 : 0,
+    prazo: (a, b) => (a.due || a.day || '9999') < (b.due || b.day || '9999') ? -1 : (a.due || a.day || '9999') > (b.due || b.day || '9999') ? 1 : 0,
     simbolo: (a, b) => (ci.get(a.cat) ?? 99) - (ci.get(b.cat) ?? 99),
     alfa: (a, b) => String(a.text).localeCompare(String(b.text), 'pt-BR', { sensitivity: 'base' }),
     recentes: (a, b) => (b.created || '').localeCompare(a.created || ''),
@@ -1614,7 +1906,7 @@ function visibleItems(t, p = cur) {
   if (t.doneLast) list = [...list.filter((it) => !it.done), ...list.filter((it) => it.done)];
   return list;
 }
-const filtered = (t) => { const f = t.flt || {}; return !!(f.st && f.st !== 'todas' || f.cats?.length || f.due || f.more?.length || f.q || Object.values(f.pf || {}).some((v) => v !== '' && v != null)); };
+const filtered = (t) => { const f = t.flt || {}; return !!(f.arq || f.st && f.st !== 'todas' || f.cats?.length || f.due || f.more?.length || f.q || Object.values(f.pf || {}).some((v) => v !== '' && v != null)); };
 const isRelProp = (pr) => !!(pr && relOf(pr));
 function propMatch(it, pid, val) {
   const pr = S.cfg.props.find((x) => x.id === pid); if (!pr) return true;
@@ -1633,6 +1925,7 @@ function inheritFilter(it, f) {
       if (c.not) continue;
       if (c.k === 'simbolo' && c.v) it.cat = c.v;
       else if (c.k === 'estado' && c.v === 'feitas') { it.done = true; it.doneAt = today(); }
+      else if (c.k === 'arq') it.arq = c.v !== '0';
       else if (c.k === 'data' && c.v) { const t0 = it.due; inheritFilter(it, { due: c.v, d1: c.d1, d2: c.d2 }); if (t0) it.due = t0; }
       else if (c.k?.startsWith('p:') && c.op === 'igual' && c.v) { const pid = c.k.slice(2); if (it.props[pid] == null || it.props[pid] === '') inheritFilter(it, { pf: { [pid]: c.v } }); }
       else if (c.k?.startsWith('p:')) { const pr = S.cfg.props.find((y) => y.id === c.k.slice(2)); if (pr?.type === 'check') it.props[pr.id] = c.v !== '0'; }
@@ -1641,6 +1934,7 @@ function inheritFilter(it, f) {
   if (f.dnot) f = { ...f, due: '' };
   if (f.cats?.length && !f.cats.includes(it.cat)) it.cat = f.cats[0];
   if (f.st === 'feitas') { it.done = true; it.doneAt = today(); }
+  if (f.arq === 'so') it.arq = true;
   if ((f.due === 'hoje' || f.due === 'semana' || f.due === 'com') && !it.due) it.due = today();
   if ((f.due === 'pagina' || f.due === 'psemana') && !it.due) it.due = ctxDay(cur);
   if (f.due?.startsWith('wd') && !it.due) it.due = wdDate(cur, f.due.slice(2));
@@ -1662,18 +1956,30 @@ function propText(it, pr) {
   if (v === '' || v == null) return '';
   return pr.type === 'data' ? fmtShort(v) : String(v);
 }
+/** Uma linha que diz o que a grade de Tarefas mostra (aparece no lápis). */
+function scopeLine(t, p) {
+  const v = viewOf(t), sc = scopeOf(v, p);
+  if (sc === 'rot') { const r = rotOf(v.rtid); return 'rotina ' + (r?.name || '') + ' · ' + ({ dia: 'deste dia', semana: 'mesma lista na semana', mes: 'mesma lista no mês' }[r?.group || 'dia'] || 'mesma lista no período'); }
+  const base = sc === 'aqui' ? (v.homeRef || v._home ? 'tarefas criadas na grade de origem' : 'tarefas criadas nesta grade') : sc === 'todas' ? 'todas as tarefas' : ({ d: 'tarefas deste dia', w: 'tarefas dos dias da semana', m: 'tarefas dos dias do mês', y: 'tarefas dos dias do ano', r: 'tarefas dos dias do período' }[p.kind] || 'tarefas da semana de hoje');
+  return (t.link ? 'mesma visualização de outra grade · ' : '') + base + (filtered(v) ? ' · com filtro' : '');
+}
 function listHTML(t, p, shown = p) {
-  if (t.from === 'dias') t = { ...t, items: gatherDays(shown, t) }; // junta as tarefas dos dias (a grade não guarda itens)
-  const c = catOf(t.addCat), ls = t.ls || 'simbolos';
+  const tk = t.type === 'tarefas';
+  if (tk) { // grade de Tarefas: um recorte da masterlist
+    if (isT(shown)) return `<p class="muted">Num modelo, as tarefas não aparecem: cada página mostra as dela.</p>`;
+    const v = viewOf(t), r = v.rtid && rotOf(v.rtid);
+    t = { ...v, id: t.id, items: tasksFor(t, shown), ...(r ? { ls: r.ls || 'check', ...rtShow(r) } : {}) };
+  }
+  const c = catOf(t.addCat), ls = t.ls || (tk ? 'simbolos' : 'check');
   const vis = visibleItems(t, shown); // filtros como "dia da página" valem para a página que está MOSTRANDO a lista
   const items = vis.map((it, i) => {
     const k = catOf(it.cat);
     const strike = ls === 'simbolos' ? k.strike : t.lstrike !== false;
     const cr = crOf(t, it, shown);
     const st = (ls === 'simbolos' ? styleOf(k.b, k.i, k.tcol && !cr ? k.color : '') : '') + (cr ? ';' + crText(cr) : '');
-    return `<li${cr ? ` style="--cr:${cr.color || CR_GRAY}"` : ''} class="it${cr ? ' crul' + (cr.sym ? ' crs' : '') : ''}${it.done ? ' done' : ''}${it.done && strike ? ' strike' : ''}${ls !== 'simbolos' && it.done && !strike ? ' dim' : ''}"${it._src ? ` data-src="${it._src}"` : ''} data-item="${it.id}">
+    return `<li${cr ? ` style="--cr:${cr.color || CR_GRAY}"` : ''} class="it${cr ? ' crul' + (cr.sym ? ' crs' : '') : ''}${it.done ? ' done' : ''}${it.done && strike ? ' strike' : ''}${ls !== 'simbolos' && it.done && !strike ? ' dim' : ''}"${tk ? ' data-src="tarefas|all"' : ''} data-item="${it.id}">
       ${ls === 'simbolos' && k.fix ? `<button class="sym ls-${ls} fixed" data-open aria-label="${esc(k.name)}: ${esc(it.text)}">${marker(t, it, i, crSym(cr))}</button>` : `<button class="sym ls-${ls}" data-toggle aria-label="${it.done ? 'Desmarcar' : 'Concluir'}: ${esc(it.text)}">${marker(t, it, i, crSym(cr))}</button>`}
-      <button class="tx" data-open style="${st}">${esc(it.text)}${!it.due && it._day && shown?.kind !== 'd' && t.showDue !== false ? `<span class="due">${fmtShort(it._day)}</span>` : ''}${it.due && t.showDue !== false && !(shown?.kind === 'd' && it.due === shown.key && t.dueFmt !== 'wd') ? `<span class="due${!it.done && it.due < today() ? ' late' : ''}">${t.dueFmt === 'wd' ? DIAS3[parse(it.due).getDay()] : fmtShort(it.due)}</span>` : ''}${(t.showProps || []).map((pid) => { const pr = S.cfg.props.find((x) => x.id === pid), tx = pr && propText(it, pr); return tx ? `<span class="pv">${esc(tx)}</span>` : ''; }).join('')}</button></li>`;
+      <button class="tx" data-open style="${st}">${esc(it.text)}${tk && !it.due && it.day && !(shown?.kind === 'd' && it.day === shown.key && t.dueFmt !== 'wd') && t.showDue !== false ? `<span class="due">${t.dueFmt === 'wd' ? DIAS3[parse(it.day).getDay()] : fmtShort(it.day)}</span>` : ''}${it.due && t.showDue !== false && !(shown?.kind === 'd' && it.due === shown.key && t.dueFmt !== 'wd') ? `<span class="due${!it.done && it.due < today() ? ' late' : ''}">${t.dueFmt === 'wd' ? DIAS3[parse(it.due).getDay()] : fmtShort(it.due)}</span>` : ''}${(t.showProps || []).map((pid) => { const pr = S.cfg.props.find((x) => x.id === pid), tx = pr && propText(it, pr); return tx ? `<span class="pv">${esc(tx)}</span>` : ''; }).join('')}</button></li>`;
   }).join('');
   const ph = !t.showTitle && t.title && !t.items.length ? t.title : 'Nova linha';
   const badge = editing && (filtered(t) || (t.sort && t.sort !== 'manual')) ? `<p class="fbadge">${filtered(t) ? `filtro: mostrando ${vis.length} de ${t.items.length}` : ''}${t.sort && t.sort !== 'manual' ? `${filtered(t) ? ' · ' : ''}ordem: ${{ prazo: 'prazo', simbolo: 'símbolo', alfa: 'A–Z', recentes: 'mais novas' }[t.sort]}` : ''}</p>` : '';
@@ -2032,9 +2338,8 @@ function resumoHTML(t, p) {
   let html = `<p class="rsper">${{ dia: 'Hoje', semana: 'Esta semana', mes: 'Este mês', ano: 'Este ano' }[per]} · ${fmtShort(a)}${a !== b ? ' a ' + fmtShort(b) : ''}</p>`;
   if (sh.tarefas !== false) {
     let tot = 0, done = 0; const byCat = {};
-    for (const pg of Object.values(S.pages)) {
-      if (!pg || pg.del || pg.kind !== 'd' || pg.key < a || pg.key > b) continue;
-      for (const tl of pg.tiles) if (tl.type === 'lista' && !tl.link) for (const it of tl.items) {
+    for (const it of S.tasks) {
+      if (!it.day || it.day < a || it.day > b) continue; {
         if (catOf(it.cat).fix) continue;
         tot++; if (it.done) done++;
         const k = (byCat[it.cat] ||= [0, 0]); k[1]++; if (it.done) k[0]++;
@@ -2114,7 +2419,8 @@ function casaHTML() {
   };
   const all = sortedBooks(), favs = all.filter((b) => b.fav).map(card).join(''), rest = all.filter((b) => !b.fav).map(card).join('');
   const pq = PLISTS().filter((L) => !L.arch && pitems(L).length).map((L) => `<a href="#periodo/${L.id}">${periodLabel(L)}</a>`).join('');
-  const quick = `<div class="quick"><a href="#dia">Hoje</a><a href="#semana">Esta semana</a><a href="#mes">Este mês</a><a href="#ano">Este ano</a>${pq}</div>`;
+  const nOpen = S.tasks.filter((it) => !it.done && !it.rot && !catOf(it.cat).fix).length;
+  const quick = `<div class="quick"><a href="#tarefas">Tarefas${nOpen ? ` <small>${nOpen}</small>` : ''}</a><a href="#dia">Hoje</a><a href="#semana">Esta semana</a><a href="#mes">Este mês</a><a href="#ano">Este ano</a>${pq}</div>`;
   return `<a class="gear srch" href="#busca" aria-label="Buscar">${biSvg('busca')}</a><a class="gear" href="#ajustes" aria-label="Ajustes">${biSvg('ajustes')}</a><header class="hello"><h1>${greeting()}${name ? ', ' + esc(name) : ''}</h1><p class="sub">${cap(DIAS[d.getDay()])}, ${d.getDate()} de ${MESES[d.getMonth()]}</p></header>
     <div class="sortrow"><span class="sorts">${[['recente', 'mexidos por último'], ['alfa', 'A–Z']].map(([v, l]) => `<button class="lk${mode === v ? ' on' : ''}" data-bsort="${v}" aria-pressed="${mode === v}">${l}</button>`).join('')}</span>
       <span class="sorts" aria-label="Cadernos por linha">${[2, 3, 4].map((n) => `<button class="lk${cols === n ? ' on' : ''}" data-bcols="${n}" aria-pressed="${cols === n}" aria-label="${n} por linha">${n}</button>`).join('')}<span class="muted">por linha</span></span></div>
@@ -2158,7 +2464,7 @@ function editorRows(kind) {
 }
 const TYPE_PT = { date: 'data', rich_text: 'texto', select: 'seleção', multi_select: 'várias seleções', status: 'status', checkbox: 'caixinha', number: 'número', relation: 'relação', url: 'link', email: 'e-mail', phone_number: 'telefone', people: 'pessoas', formula: 'fórmula do Notion', rollup: 'rollup', title: 'título', files: 'arquivos', created_time: 'criado em', last_edited_time: 'editado em', unique_id: 'ID', created_by: 'criado por', last_edited_by: 'editado por', button: 'botão', verification: 'verificação' };
 const READONLY = ['formula', 'rollup', 'created_time', 'last_edited_time', 'unique_id', 'created_by', 'last_edited_by', 'button', 'verification', 'title'];
-const COND_FIELDS = () => [['sempre', 'Sempre'], ['cat', 'Símbolo'], ['done', 'Concluída (símbolo marcado)'], ['due', 'Data'], ['doneAt', 'Concluída em'], ['text', 'Texto'], ['notes', 'Notas'], ['caderno', 'Caderno'], ['folha', 'Folha'], ['grade', 'Título da grade'], ...S.cfg.props.map((pr) => ['p:' + pr.id, pr.name || 'Sem nome'])];
+const COND_FIELDS = () => [['sempre', 'Sempre'], ['cat', 'Símbolo'], ['done', 'Concluída (símbolo marcado)'], ['arq', 'Arquivo'], ['due', 'Data'], ['doneAt', 'Concluída em'], ['text', 'Texto'], ['notes', 'Notas'], ['caderno', 'Caderno'], ['folha', 'Folha'], ['grade', 'Título da grade'], ...S.cfg.props.map((pr) => ['p:' + pr.id, pr.name || 'Sem nome'])];
 const OPS = {
   cat: [['=', 'é'], ['!=', 'não é']],
   check: [['=', 'é']],
@@ -2237,34 +2543,50 @@ function rulesHTML(c) {
 }
 function notionHTML() {
   const n = S.cfg.notion || {};
-  const cs = NT.conns();
-  const list = cs.map((c) => `<div class="conn" data-conn="${c.id}">${fold('cn:' + c.id, fsum(esc(c.name || 'Banco'), [c.auto !== false ? 'envia sozinho' : 'envia quando você mandar', c.autoPull?.on ? 'traz sozinho' : ''].filter(Boolean).join(' · ')), `
+  const cs = NT.conns(), tc = NT.tasksConn(), others = cs.filter((c) => c !== tc);
+  const nLists = (c) => { let k = 0; for (const p of Object.values(S.pages)) if (p && !p.del && p.tiles) for (const t of p.tiles) if (t.type === 'lista' && t.ndb === c.id) k++; return k; };
+  const addFlow = (role, open) => `<details class="help addconn"${open ? ' open' : ''}><summary>${role === 'tasks' ? (tc ? 'Trocar por outro banco' : '+ Ligar a masterlist a um banco') : '+ Conectar um banco'}</summary>
+      ${n.token ? `<div class="chips"><button class="btn prim" data-nlist data-nrole="${role}">Escolher entre meus bancos…</button></div>` : ''}
+      <label class="f">${n.token ? 'Ou cole o link' : 'Link'} do banco${role === 'tasks' ? ' (ou de uma página, para criar um banco novo de tarefas nela)' : ''}<input data-nparent placeholder="https://www.notion.so/…"></label>
+      <div class="chips"><button data-nuse data-nrole="${role}">Usar este banco</button>${role === 'tasks' ? `<button data-ncreate data-nrole="tasks">Criar banco novo nesta página</button>` : ''}</div></details>`;
+  const taskCard = (c) => `<div class="conn" data-conn="${c.id}">
     <div class="connh"><input class="cname" data-cname value="${esc(c.name)}" aria-label="Nome do banco"><small>${c.schema ? `${Object.keys(c.schema).length} colunas` : 'colunas não lidas'}</small></div>
     ${c.schema ? mapStatus(c) : ''}
-    ${tog('cauto', c.auto !== false, 'Enviar sozinho', c.auto !== false ? 'O que entra nas grades ligadas a este banco vai para o Notion.' : 'Só vai quando você tocar em “Enviar…”.')}
+    ${tog('cauto', c.auto !== false, 'Enviar sozinho', c.auto !== false ? 'Toda tarefa que você cria ou muda vai para lá.' : 'Só vai quando você tocar em “Enviar…”.')}
+    ${tog('rotout', n.rotOut !== false, 'Tarefas das rotinas também', n.rotOut !== false ? 'As tarefas de cada rotina vão junto.' : 'As rotinas ficam só no Ponto.')}
     ${autoPullHTML(c)}
     <div class="chips"><button data-csend>Enviar…</button><button data-cpull>Trazer…</button></div>
-    <details class="help"${OPEN_RULES.has(c.id) ? ' open' : ''} data-rulesbox><summary>Regras, templates e fórmulas</summary>
+    ${c.schema && c.schema.Arquivo !== 'checkbox' && !(c.map || []).some((m) => m.f === 'arq') ? `<p class="muted">Para o <b>Arquivo</b> das tarefas ir e voltar, crie no banco uma coluna de caixinha chamada “Arquivo” (ou case em Propriedades casadas).</p>` : c.schema ? '<p class="muted">Arquivo ↔ coluna “Arquivo” ✓</p>' : ''}
+    <details class="help"${OPEN_RULES.has(c.id) ? ' open' : ''} data-rulesbox><summary>Propriedades casadas, regras e templates</summary>
       <p class="muted">Ex.: símbolo Faculdade ↔ Área = Faculdade no Notion. Vale a primeira regra que bater. Propriedades suas com o mesmo nome de uma coluna vão e voltam sozinhas. Nos valores, digite <b>{</b> para ver os campos.</p>
       ${rulesHTML(c)}</details>
-    <div class="rowend"><button class="lk" data-cschema>atualizar colunas</button><button class="lk danger" data-cdel>desconectar banco</button></div>`, cs.length === 1)}</div>`).join('');
+    <div class="rowend"><button class="lk" data-cschema>atualizar colunas</button><button class="lk" data-ctasks="">desligar da masterlist</button></div></div>`;
+  const listCard = (c) => { const k = nLists(c); return `<div class="conn" data-conn="${c.id}">${fold('cn:' + c.id, fsum(esc(c.name || 'Banco'), k ? `em ${k} ${k === 1 ? 'lista' : 'listas'}` : 'nenhuma lista ligada'), `
+    <div class="connh"><input class="cname" data-cname value="${esc(c.name)}" aria-label="Nome do banco"><small>${c.schema ? `${Object.keys(c.schema).length} colunas` : 'colunas não lidas'}</small></div>
+    <p class="muted">Para usar: numa página ou folha, crie uma grade do tipo <b>Lista</b> e, no lápis › ⋯ dela, escolha este banco em Notion.${k > 1 ? ' As listas ligadas a ele mostram sempre a mesma coisa.' : ''}</p>
+    ${c.schema && Object.values(c.schema).includes('checkbox') ? `<p class="muted">Caixinha da lista ↔ ${(c.map || []).find((m) => m.f === 'done' && m.prop)?.prop ? `<b>${esc(c.map.find((m) => m.f === 'done').prop)}</b>` : 'nenhuma coluna'}</p>${(c.map || []).some((m) => m.f === 'done' && m.prop) ? '' : '<div class="chips"><button data-mquick="done">Ligar a caixinha da lista a uma coluna</button></div>'}` : ''}
+    <div class="rowend"><button class="lk" data-cschema>atualizar colunas</button>${tc ? '' : '<button class="lk" data-ctasks="1">usar para as tarefas</button>'}<button class="lk danger" data-cdel>desconectar</button></div>`, false)}</div>`; };
   const conta = n.token
     ? `<div class="okline"><span class="okdot"></span><span class="grow">Conta conectada${n.workspace ? ` · <b>${esc(n.workspace)}</b>` : ''}</span><button class="lk" data-ntest>testar</button></div>`
-    : `<p class="muted">Conecte para mandar e trazer tarefas. Depois, ligue uma grade a um banco no lápis › ⋯ da grade › Notion.</p><div class="chips"><button class="btn prim" data-noauth>Conectar com o Notion</button></div>`;
+    : `<p class="muted">Conecte a sua conta do Notion. Depois, ligue a masterlist de tarefas a um banco, uma vez só.</p><div class="chips"><button class="btn prim" data-noauth>Conectar com o Notion</button></div>`;
+  const fila = `<p class="msg" id="nmsg">${NT.N.pending ? NT.N.pending + ' na fila para o Notion. ' : ''}${esc(NT.N.error)}</p>
+    ${NT.N.failed.length ? `<div class="fail"><p><b>${NT.N.failed.length} não foram para o Notion</b></p>${NT.N.failed.slice(0, 5).map((f) => `<p class="muted">${esc(f.text || 'ajuste')} · ${esc(f.msg)}</p>`).join('')}<div class="chips"><button data-nretry>Tentar de novo</button><button class="lk" data-nclear>esquecer</button></div></div>` : ''}`;
   return `<section class="set"><h2>Notion</h2>
-    ${conta}
-    <p class="msg" id="nmsg">${NT.N.pending ? NT.N.pending + ' na fila para o Notion. ' : ''}${esc(NT.N.error)}</p>
-    ${NT.N.failed.length ? `<div class="fail"><p><b>${NT.N.failed.length} não foram para o Notion</b></p>${NT.N.failed.slice(0, 5).map((f) => `<p class="muted">${esc(f.text || 'ajuste')} · ${esc(f.msg)}</p>`).join('')}<div class="chips"><button data-nretry>Tentar de novo</button><button class="lk" data-nclear>esquecer</button></div></div>` : ''}
-    ${list}
-    ${NT.linked() ? `<details class="help addconn"${cs.length ? '' : ' open'}><summary>+ Conectar ${cs.length ? 'outro' : 'um'} banco</summary>
-      ${n.token ? `<div class="chips"><button class="btn prim" data-nlist>Escolher entre meus bancos…</button></div>` : ''}
-      <label class="f">${n.token ? 'Ou cole o link' : 'Link'} do banco (ou de uma página, para criar um banco novo nela)<input id="nparent" placeholder="https://www.notion.so/…"></label>
-      <div class="chips"><button data-nuse>Usar este banco</button><button data-ncreate>Criar banco novo nesta página</button></div></details>` : ''}
+    ${conta}${fila}
+    ${NT.linked() ? `<p class="lab">Banco da masterlist</p>
+    ${tc ? `<p class="muted">Todas as tarefas do Ponto (inclusive as das rotinas e as recorrentes) vão e voltam deste banco, não importa em que grade aparecem: o que muda no Ponto muda lá, e o que muda lá muda no Ponto.</p>${taskCard(tc)}${addFlow('tasks', false)}`
+      : `<p class="muted">Escolha o banco do Notion que guarda as suas tarefas. Ele fica ligado à masterlist inteira.</p>${others.length ? `<p class="lab">Usar um banco já conectado</p><div class="chips">${others.map((c) => `<button data-conn="${c.id}" data-ctasks="1">${esc(c.name || 'Banco')}</button>`).join('')}</div>` : ''}${addFlow('tasks', true)}`}` : ''}
     <details class="help"><summary>Avançado</summary>
       <label class="f">Endereço do conector<input data-nf="url" value="${esc(n.url || '')}" placeholder="https://ponto-notion.seu-nome.workers.dev" inputmode="url"></label>
       ${n.token ? `<div class="chips"><button data-noauth>Trocar páginas que o Ponto vê</button><button class="lk danger" data-nout>desconectar conta</button></div>`
         : `<label class="f">Chave do conector (PONTO_KEY)<input data-nf="key" value="${esc(n.key || '')}" type="password" autocomplete="off"></label><div class="chips"><button data-ntest>Testar conexão</button></div>`}
-      <p class="muted">Como montar o conector: NOTION.md.</p></details></section>`;
+      <p class="muted">Como montar o conector: NOTION.md.</p></details></section>
+  <section class="set"><h2>Outros bancos do Notion</h2>
+    ${!NT.linked() ? '<p class="muted">Primeiro conecte a conta em Ajustes › Notion: masterlist de tarefas.</p>' : `
+    <p class="muted">Bancos que não são de tarefas (ex.: livros que já li) aparecem em <b>listas comuns</b>, separados da masterlist. É uma via de mão dupla: o que você escreve ou marca na lista vai para o Notion, e o que muda no Notion aparece na lista. Por isso, listas ligadas ao mesmo banco mostram sempre a mesma coisa.</p>
+    ${others.filter(() => tc).map(listCard).join('') || (tc ? '<p class="muted">Nenhum ainda.</p>' : '')}
+    ${!tc && others.length ? `<p class="muted">${others.length === 1 ? 'Há 1 banco conectado' : `Há ${others.length} bancos conectados`} esperando: ligue primeiro a masterlist (na outra página) para separar o das tarefas.</p>` : ''}
+    ${addFlow('list', !others.length)}`}</section>`;
 }
 const OPEN_RULES = new Set();
 // ---------------- ajustes organizados em seções ----------------
@@ -2272,7 +2594,7 @@ const SET_GROUPS = [
   ['Você', [['conta', 'Conta', 'Login e sincronização', ['Conta']], ['aparencia', 'Aparência e nome', 'Seu nome, tema e começo da semana', ['Aparência']], ['abertura', 'Abertura e barra de baixo', 'Página que abre o app e atalhos da barra', ['Ao abrir o app', 'Barra de baixo']]]],
   ['Diário', [['periodos', 'Períodos', 'Trimestres, semestres da faculdade, férias…', ['Períodos']], ['simbolos', 'Símbolos', 'Formas, cores, atalhos e comportamento', ['Símbolos']], ['propriedades', 'Propriedades das tarefas', 'Campos extras das tarefas', ['Propriedades das tarefas']], ['recorrentes', 'Tarefas recorrentes', 'Repetem; a próxima entra quando passa o dia da anterior', ['Tarefas recorrentes']], ['rotinas', 'Rotinas', 'Listas com nome e ordem, que podem valer para vários dias', ['Rotinas']], ['modelos', 'Modelos', 'Como nasce cada dia, semana, mês e ano', ['Modelos']]]],
   ['Acompanhar', [['habitos', 'Hábitos', 'Os hábitos que você marca', ['Hábitos']], ['humor', 'Humor', 'Quais humores existem e suas cores', ['Humor']], ['contadores', 'Contadores', 'O que contar e as metas', ['Contadores']]]],
-  ['Conexões', [['notion', 'Notion', 'Bancos, propriedades casadas e regras', ['Notion']], ['agenda', 'Google Agenda', 'Eventos no calendário do Ponto', ['Google Agenda']], ['avisos', 'Notificações', 'Lembretes para abrir o Ponto', ['Notificações']]]],
+  ['Conexões', [['notion', 'Notion: masterlist de tarefas', 'O banco ligado a todas as tarefas', ['Notion']], ['notionb', 'Notion: outros bancos', 'Bancos para listas comuns (ex.: livros)', ['Outros bancos do Notion']], ['agenda', 'Google Agenda', 'Eventos no calendário do Ponto', ['Google Agenda']], ['avisos', 'Notificações', 'Lembretes para abrir o Ponto', ['Notificações']]]],
   ['Dados', [['dados', 'Exportar, cópia e apagar', 'Planilha por período, backup e apagar dados', ['Exportar planilha', 'Cópia de segurança', 'Apagar dados']]]],
 ];
 /** Linha curta no cartão do banco: qual coluna é a data e qual é o "feito" (ou o aviso de que falta ligar). */
@@ -2296,7 +2618,7 @@ function settingsView() {
     const body = parts.filter((x) => sec[3].includes(titleOf(x))).map((x) => (sec[3].length === 1 ? x.replace(/<h2>[^<]*<\/h2>/, '') : x)).join('');
     return `<header class="ph"><div class="pht"><p class="kick"><a class="lk" href="#ajustes">‹ Ajustes</a></p><h1 class="ts-m">${sec[1]}</h1></div></header><div class="setbody">${body}</div>`;
   }
-  const extra = (k) => (k === 'conta' ? (S.user ? esc(S.user.email || S.user.name) : 'Sem login: tudo fica só neste aparelho') : k === 'notion' ? (NT.ready() ? (NT.conns().length === 1 ? '1 banco conectado' : NT.conns().length + ' bancos conectados') : 'Não conectado') : k === 'agenda' ? (S.cfg.gcal?.on ? 'Conectada' : 'Não conectada') : '');
+  const extra = (k) => (k === 'conta' ? (S.user ? esc(S.user.email || S.user.name) : 'Sem login: tudo fica só neste aparelho') : k === 'notion' ? (NT.tasksConn() ? 'Ligada a “' + NT.tasksConn().name + '”' : NT.linked() ? 'Conta conectada · falta escolher o banco' : 'Não conectado') : k === 'notionb' ? (() => { const n = NT.conns().filter((c) => !NT.isTasksConn(c)).length; return NT.linked() ? (n ? n + (n === 1 ? ' banco' : ' bancos') : 'Nenhum') : 'Não conectado'; })() : k === 'agenda' ? (S.cfg.gcal?.on ? 'Conectada' : 'Não conectada') : '');
   return `<header class="ph"><div class="pht"><h1 class="ts-m">Ajustes</h1></div></header>
     ${SET_GROUPS.map(([g, xs]) => `<p class="lab setg">${g}</p><div class="setlist">${xs.map(([k, t, d]) => `<a class="setrow" href="#ajustes/${k}"><span><b>${t}</b><small>${esc(extra(k) || d)}</small></span><i aria-hidden="true">›</i></a>`).join('')}</div>`).join('')}`;
 }
@@ -2374,8 +2696,90 @@ function closeSheet() {
 const seg = (attr, cur, opts) => `<div class="seg">${opts.map(([v, l]) => `<button data-${attr}="${v}" aria-pressed="${String(cur) === String(v)}">${l}</button>`).join('')}</div>`;
 const swatches = (key, curV) => `<div class="sws"><button class="sw none" data-col="${key}|" aria-pressed="${!curV}" aria-label="Padrão"></button>${COLORS.map(([c, n]) => `<button class="sw" style="background:${c}" data-col="${key}|${c}" aria-pressed="${curV === c}" aria-label="${n}"></button>`).join('')}</div>`;
 
-const TYPES = [['carta', 'Carta (envelope)'], ['lista', 'Lista'], ['texto', 'Texto para escrever'], ['nota', 'Texto fixo'], ['imagem', 'Imagem'], ['mes', 'Calendário do mês'], ['semana', 'Semana'], ['agenda', 'Agenda do dia'], ['habitos', 'Hábitos'], ['contador', 'Contador'], ['humor', 'Humor'], ['resumo', 'Resumo'], ['timer', 'Timer / Pomodoro'], ['relogio', 'Relógio'], ['contagem', 'Contagem regressiva']];
-const TYPE_NAME = { carta: 'carta', lista: 'lista', texto: 'texto', nota: 'texto fixo', imagem: 'imagem', mes: 'mês', semana: 'semana', habitos: 'hábitos', contador: 'contador', humor: 'humor', resumo: 'resumo', timer: 'timer', relogio: 'relógio', contagem: 'contagem' };
+const TYPES = [['carta', 'Carta (envelope)'], ['tarefas', 'Tarefas'], ['lista', 'Lista (to-do, tópicos, números)'], ['texto', 'Texto para escrever'], ['nota', 'Texto fixo'], ['imagem', 'Imagem'], ['mes', 'Calendário do mês'], ['semana', 'Semana'], ['agenda', 'Agenda do dia'], ['habitos', 'Hábitos'], ['contador', 'Contador'], ['humor', 'Humor'], ['resumo', 'Resumo'], ['timer', 'Timer / Pomodoro'], ['relogio', 'Relógio'], ['contagem', 'Contagem regressiva']];
+const TYPE_NAME = { carta: 'carta', tarefas: 'tarefas', lista: 'lista', texto: 'texto', nota: 'texto fixo', imagem: 'imagem', mes: 'mês', semana: 'semana', habitos: 'hábitos', contador: 'contador', humor: 'humor', resumo: 'resumo', timer: 'timer', relogio: 'relógio', contagem: 'contagem' };
+// ---------------- masterlist (todas as tarefas) ----------------
+const ML = { q: '', st: 'afazer', g: 'dia', lim: 300, day: '' };
+function mlFilter(it) {
+  if (ML.st === 'arq' ? !it.arq : !!it.arq) return false;
+  if (ML.st === 'afazer' && it.done) return false;
+  if (ML.st === 'feitas' && !it.done) return false;
+  if (ML.q && !nrmq(it.text + ' ' + (it.notes || '')).includes(nrmq(ML.q).trim())) return false;
+  return true;
+}
+function mlRow(it) {
+  const k = catOf(it.cat), late = !it.done && !!it.due && it.due < today();
+  const hp = S.pages[String(it.home || '').split('|')[0]];
+  const where = it.rot ? '' : hp?.tiles && hp.kind === 'p' ? pageName(hp) : '';
+  return `<li class="it${it.done ? ' done' : ''}${it.done && k.strike ? ' strike' : ''}${it.arq ? ' dim' : ''}" data-src="tarefas|all" data-item="${it.id}">${k.fix ? `<button class="sym fixed" data-open aria-label="${esc(it.text)}">${svg(k.shape, k.color, k.fix === 'cheio', 18)}</button>` : `<button class="sym" data-toggle aria-label="${it.done ? 'Desmarcar' : 'Concluir'}: ${esc(it.text)}">${svg(k.shape, k.color, !!it.done, 18)}</button>`}
+    <button class="tx" data-open style="${styleOf(k.b, k.i, k.tcol ? k.color : '')}">${esc(it.text)}${ML.g !== 'dia' && it.day ? `<span class="due">${fmtShort(it.day)}</span>` : ''}${it.due && it.due !== it.day ? `<span class="due${late ? ' late' : ''}">prazo ${fmtShort(it.due)}</span>` : ''}${where ? `<span class="pv">${esc(where)}</span>` : ''}${it.nid ? '<span class="pv nmark" title="No Notion">N</span>' : ''}</button></li>`;
+}
+function mlDayLabel(k) {
+  if (!k) return 'Sem dia';
+  const td = today(), d = parse(k);
+  const rel = k === td ? 'Hoje' : k === ymd(addDays(parse(td), 1)) ? 'Amanhã' : k === ymd(addDays(parse(td), -1)) ? 'Ontem' : '';
+  return `${rel ? rel + ' · ' : ''}${cap(DIAS3[d.getDay()])}, ${d.getDate()} ${MESES[d.getMonth()].slice(0, 3)}${d.getFullYear() !== new Date().getFullYear() ? ' ' + d.getFullYear() : ''}`;
+}
+function masterHTML() {
+  const td = today(), all = S.tasks.filter(mlFilter), common = all.filter((it) => !it.rot), rots = all.filter((it) => it.rot);
+  const groups = new Map(), add = (k, lab, it) => { (groups.get(k) || groups.set(k, { lab, xs: [] }).get(k)).xs.push(it); };
+  let shown = 0;
+  const list = [...common];
+  if (ML.g === 'dia') {
+    list.sort((a, b) => (a.day ? 0 : 1) - (b.day ? 0 : 1) || (ML.st === 'feitas' ? (b.day || '').localeCompare(a.day || '') : (a.day || '').localeCompare(b.day || '')) || (a.o || 0) - (b.o || 0));
+    for (const it of list) { if (shown >= ML.lim) break; shown++; const late = ML.st !== 'feitas' && ML.st !== 'arq' && it.day && it.day < td && !it.done; add(late ? '0late' : it.day ? '1' + it.day : '9', late ? 'Atrasadas' : mlDayLabel(it.day), it); }
+  } else if (ML.g === 'simbolo') {
+    const ci = new Map(S.cfg.cats.map((c, i) => [c.id, i]));
+    list.sort((a, b) => (ci.get(a.cat) ?? 99) - (ci.get(b.cat) ?? 99) || (a.day || 'z').localeCompare(b.day || 'z'));
+    for (const it of list) { if (shown >= ML.lim) break; shown++; add(String(ci.get(it.cat) ?? 99).padStart(3, '0'), catOf(it.cat).name, it); }
+  } else if (ML.g === 'origem') {
+    for (const it of list) { if (shown >= ML.lim) break; shown++; const hp = S.pages[String(it.home || '').split('|')[0]]; const lab = it.rec ? 'Recorrentes' : hp?.kind === 'p' ? pageName(hp) : hp?.tiles ? { d: 'Páginas de dia', w: 'Páginas de semana', m: 'Páginas de mês', y: 'Páginas de ano', r: 'Períodos' }[hp.kind] || 'Outras' : it.nid ? 'Do Notion' : 'Masterlist e calendários'; add(lab, lab, it); }
+  } else { list.sort((a, b) => (b.o || 0) - (a.o || 0)); for (const it of list.slice(0, ML.lim)) { shown++; add('x', '', it); } }
+  const gs = [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  // rotinas: uma dobra por rotina, com as ocorrências de hoje em diante (e as atrasadas)
+  const byR = new Map(); for (const it of rots) { const r = rotOf(it.rot.r); if (!r) continue; (byR.get(r) || byR.set(r, []).get(r)).push(it); }
+  const rotHTML = [...byR.entries()].map(([r, xs]) => {
+    const occ = new Map(); for (const it of xs.sort((a, b) => (a.day || a.rot.g).localeCompare(b.day || b.rot.g))) (occ.get(it.rot.g) || occ.set(it.rot.g, []).get(it.rot.g)).push(it);
+    const keys = [...occ.keys()].sort(), cur = keys.filter((g) => g >= rtGroup(r, td) || g.startsWith('p')).slice(0, 3), old = keys.filter((g) => !cur.includes(g));
+    const gl = (g) => (r.group === 'semana' ? 'Semana de ' + fmtShort(g) : r.group === 'mes' ? cap(MESES[+g.slice(5, 7) - 1]) : r.group?.startsWith('pper:') ? 'Período' : mlDayLabel(g));
+    const body = [...cur, ...old.slice(-3)].map((g) => `<p class="lab">${esc(gl(g))}</p><ul class="items">${occ.get(g).map(mlRow).join('')}</ul>`).join('');
+    return fold('mlr:' + r.id, fsum('Rotina ' + esc(r.name || ''), `${xs.length} ${xs.length === 1 ? 'tarefa' : 'tarefas'}`), body || '<p class="muted">Nada.</p>', false, 'sub');
+  }).join('');
+  const total = common.length;
+  return `<header class="ph"><div class="pht"><h1 class="ts-m">Tarefas</h1><p class="kick">Masterlist: todas as tarefas, de todas as grades, das rotinas e do Notion</p></div></header>
+    <div class="mlnew"><input data-mlnew placeholder="Nova tarefa…" aria-label="Nova tarefa" enterkeyhint="done" autocomplete="off"><input type="date" data-mlday value="${esc(ML.day)}" aria-label="Dia (opcional)"><button class="chipb" data-mladd>adicionar</button></div>
+    <div class="mlbar"><input type="search" data-mlq value="${esc(ML.q)}" placeholder="Procurar nas tarefas…" aria-label="Procurar nas tarefas">
+      ${seg('mlst', ML.st, [['afazer', 'A fazer'], ['feitas', 'Feitas'], ['todas', 'Todas'], ['arq', 'Arquivadas']])}
+      <div class="srow"><span class="muted">Agrupar</span>${seg('mlg', ML.g, [['dia', 'Por dia'], ['simbolo', 'Por símbolo'], ['origem', 'Por origem'], ['nada', 'Sem grupo']])}</div></div>
+    ${gs.length ? gs.map(([, g]) => `${g.lab ? `<p class="lab${g.lab === 'Atrasadas' ? ' late' : ''}">${esc(g.lab)} <small>${g.xs.length}</small></p>` : ''}<ul class="items ml">${g.xs.map(mlRow).join('')}</ul>`).join('') : `<p class="muted">${ML.q ? 'Nada encontrado.' : ML.st === 'afazer' ? 'Nenhuma tarefa a fazer. 🎉' : 'Nenhuma tarefa.'}</p>`}
+    ${total > shown ? `<button class="lk" data-mlmore>mostrar mais (${total - shown})</button>` : ''}
+    ${rotHTML ? `<p class="lab">Rotinas</p>${rotHTML}` : ''}
+    <div class="chips mlfoot"><button data-mlx>Exportar planilha (${all.length})</button>${ML.st !== 'arq' && S.tasks.some((it) => it.done && !it.arq) ? '<button data-mlarq>Arquivar as feitas</button>' : ''}${NT.tasksConn() ? '<button data-mlpull>Trazer do Notion…</button><button data-mlsend>Enviar para o Notion…</button>' : ''}</div>
+    <p class="muted">Cada grade de Tarefas nas suas páginas é um recorte desta lista. A planilha leva o que está filtrado aqui (busca e “a fazer/feitas”), inclusive as rotinas.</p>`;
+}
+async function masterClick(b, d) {
+  if (d.mlst) { ML.st = d.mlst; ML.lim = 300; render(); return true; }
+  if (d.mlg) { ML.g = d.mlg; render(); return true; }
+  if ('mlmore' in d) { ML.lim += 300; render(); return true; }
+  if ('mlarq' in d) { const list = S.tasks.filter((it) => it.done && !it.arq); if (!list.length) return true; list.forEach((it) => { it.arq = true; sendTask(it); }); saveTasks(); toast(`${list.length} ${list.length === 1 ? 'arquivada' : 'arquivadas'}`, 'desfazer', () => { list.forEach((it) => { it.arq = false; sendTask(it); }); saveTasks(); render(); }); render(); return true; }
+  if ('mladd' in d) { mlAdd(); return true; }
+  if ('mlpull' in d) { pullSheet({ conn: NT.tasksConn() }); return true; }
+  if ('mlsend' in d) { sendSheet({ conn: NT.tasksConn() }); return true; }
+  if ('mlx' in d) {
+    const { xlsx } = await import('./xlsx.js');
+    const list = S.tasks.filter(mlFilter).sort((a, b) => (a.day || '9999').localeCompare(b.day || '9999'));
+    const blob = xlsx([{ name: 'Tarefas', rows: taskRows(list) }]), url = URL.createObjectURL(blob), aEl = document.createElement('a');
+    aEl.href = url; aEl.download = `ponto-tarefas-${today()}.xlsx`; document.body.appendChild(aEl); aEl.click(); aEl.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000); toast('Planilha baixada'); return true;
+  }
+  return false;
+}
+function mlAdd() {
+  const el = view.querySelector('[data-mlnew]'), tx = el?.value.trim(); if (!tx) return;
+  const day = view.querySelector('[data-mlday]')?.value || '';
+  sendTask(newTask({ text: tx, day })); saveTasks();
+  el.value = ''; render(true); view.querySelector('[data-mlnew]')?.focus();
+}
 // ---------------- busca ----------------
 let SQ = '';
 const nrmq = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -2393,6 +2797,7 @@ function searchAll(q) {
   const n = nrmq(q).trim(); if (n.length < 2) return null;
   const tasks = [], texts = [], pages = [];
   const label = (p) => (p.kind === 'rt' ? 'Rotina ' + (rotOf(p.rid)?.name || '') : pageName(p));
+  for (const it of S.tasks) if (nrmq(it.text + ' ' + (it.notes || '')).includes(n)) tasks.push({ p: TP, t: TT, it, where: it.rot ? 'Rotina ' + (rotOf(it.rot.r)?.name || '') : it.day ? 'Dia ' + fmtShort(it.day) : 'Sem dia', when: it.due || '' });
   for (const p of Object.values(S.pages)) {
     if (!p || p.del || !p.tiles) continue;
     if (p.kind === 'p' && nrmq(p.title).includes(n)) pages.push(p);
@@ -2405,7 +2810,7 @@ function searchAll(q) {
     } };
     walk(p.tiles);
   }
-  tasks.sort((a, b) => (a.it.done - b.it.done) || String(b.when).localeCompare(String(a.when)));
+  tasks.sort((a, b) => (a.it.done - b.it.done) || String(b.it.day || b.when).localeCompare(String(a.it.day || a.when)));
   return { tasks, texts, pages };
 }
 function searchResultsHTML() {
@@ -2414,7 +2819,7 @@ function searchResultsHTML() {
   const n = r.tasks.length + r.texts.length + r.pages.length;
   if (!n) return `<p class="muted">Nada encontrado para “${esc(SQ)}”.</p>`;
   const hl = (x) => { const s0 = String(x || ''), i = nrmq(s0).indexOf(nrmq(SQ).trim()); return i < 0 ? esc(s0) : esc(s0.slice(0, i)) + '<mark>' + esc(s0.slice(i, i + SQ.trim().length)) + '</mark>' + esc(s0.slice(i + SQ.trim().length)); };
-  return `${r.tasks.length ? `<p class="lab">Tarefas (${r.tasks.length})</p><div class="sres">${r.tasks.slice(0, 80).map(({ p, t, it, where, when }) => { const k = catOf(it.cat); return `<button class="sr${it.done ? ' dn' : ''}" data-sres="${p.id}|${t.id}|${it.id}"><span class="sym">${svg(k.shape, k.color, !!it.done, 16)}</span><span class="srt"><b>${hl(it.text)}</b><small>${esc(where)}${when && !(p.kind === 'd' && when === p.key) ? ' · ' + fmtShort(when) : ''}</small></span></button>`; }).join('')}</div>` : ''}
+  return `${r.tasks.length ? `<p class="lab">Tarefas (${r.tasks.length})</p><div class="sres">${r.tasks.slice(0, 80).map(({ p, t, it, where, when }) => { const k = catOf(it.cat); return `<button class="sr${it.done ? ' dn' : ''}" data-sres="${p.id}|${t.id}|${it.id}"><span class="sym">${svg(k.shape, k.color, !!it.done, 16)}</span><span class="srt"><b>${hl(it.text)}</b><small>${esc(where)}${when ? ' · prazo ' + fmtShort(when) : ''}</small></span></button>`; }).join('')}</div>` : ''}
     ${r.texts.length ? `<p class="lab">Textos (${r.texts.length})</p><div class="sres">${r.texts.slice(0, 40).map(({ p, t, where, snip }) => `<button class="sr" ${pageHref(p) ? `data-go="${pageHref(p).slice(1)}"` : ''}><span class="srt"><b>${hl(snip)}</b><small>${esc(where)}${t.title ? ' · ' + esc(t.title) : ''}</small></span></button>`).join('')}</div>` : ''}
     ${r.pages.length ? `<p class="lab">Folhas (${r.pages.length})</p><div class="sres">${r.pages.map((p) => `<button class="sr" data-go="f/${p.id}"><span class="srt"><b>${hl(p.title)}</b><small>${esc(S.cfg.books.find((b) => b.sheets.includes(p.id))?.name || 'Folha')}</small></span></button>`).join('')}</div>` : ''}`;
 }
@@ -2440,7 +2845,7 @@ function linkOptions(p, t) {
     .slice(0, 120);
   const cur2 = t.link ? t.link.pg + '|' + t.link.tile : '';
   return pages.map((pg) => {
-    const opts = pg.tiles.filter((x) => !x.link && ['lista', 'texto', 'nota', 'imagem', 'contador', 'habitos', 'humor'].includes(x.type))
+    const opts = pg.tiles.filter((x) => !x.link && (t.type === 'tarefas' ? x.type === 'tarefas' && !x.rtid : ['lista', 'texto', 'nota', 'imagem', 'contador', 'habitos', 'humor'].includes(x.type)))
       .map((x) => `<option value="${esc(pg.id + '|' + x.id)}"${cur2 === pg.id + '|' + x.id ? ' selected' : ''}>${esc((x.title || TYPE_NAME[x.type]) + ' (' + TYPE_NAME[x.type] + ')')}</option>`).join('');
     return opts ? `<optgroup label="${esc(pageName(pg))}">${opts}</optgroup>` : '';
   }).join('');
@@ -2449,7 +2854,7 @@ function linkOptions(p, t) {
 const TS_OPEN = new Set(['conteudo']);
 const condArr = (t, key) => (key === 'f' ? ((t.flt ||= {}).more ||= []) : ((t.crules ||= [])[+key.slice(1)].conds ||= []));
 const tsec = (k, label, html, hide) => (hide === 'hide' || !String(html).replace(/<!--.*?-->/g, '').trim() ? '' : `<details class="ts" data-ts="${k}"${TS_OPEN.has(k) ? ' open' : ''}><summary>${label}</summary><div class="tsb">${html}</div></details>`);
-const TYPE_GROUPS = [['Escrever', ['lista', 'texto', 'nota', 'imagem', 'carta']], ['Tempo', ['mes', 'semana', 'agenda', 'relogio', 'timer', 'contagem']], ['Acompanhar', ['habitos', 'contador', 'humor', 'resumo']]];
+const TYPE_GROUPS = [['Escrever', ['tarefas', 'lista', 'texto', 'nota', 'imagem', 'carta']], ['Tempo', ['mes', 'semana', 'agenda', 'relogio', 'timer', 'contagem']], ['Acompanhar', ['habitos', 'contador', 'humor', 'resumo']]];
 function typeChips(t) {
   const name = Object.fromEntries(TYPES);
   const hasR = (S.cfg.rotinas || []).some((r) => r.v === 2);
@@ -2459,7 +2864,7 @@ function tileSheet(tid) {
   const p = cur, t = findTile(p, tid);
   if (!t) return;
   if (!t.type || (t.type === 'texto' && !t.text && !t.title)) TS_OPEN.add('tipo');
-  if (t.type === 'lista' && (filtered(t) || (t.sort && t.sort !== 'manual'))) TS_OPEN.add('filtro');
+  if (t.type === 'tarefas' && (filtered(t) || (t.sort && t.sort !== 'manual'))) TS_OPEN.add('filtro');
   const draw = () => `<div class="shh"><h3>Grade</h3><button class="lk" data-close>pronto</button></div>
     ${tsec('tipo', `Tipo: ${t.rtid ? 'Rotina' : (TYPES.find(([v]) => v === t.type) || [, t.type])[1]}`, typeChips(t), t.link && !t.rtid ? 'hide' : '')}
     ${tsec('conteudo', 'Conteúdo', `
@@ -2475,21 +2880,26 @@ function tileSheet(tid) {
     ${t.type === 'contador' && !t.link ? `
       <p class="lab">Contadores nesta grade</p><div class="chips">${(S.cfg.counters || []).map((c) => `<button data-cntt="${c.id}" aria-pressed="${(t.counters || []).includes(c.id)}">${svg(c.shape, c.color, (t.counters || []).includes(c.id), 14)} ${esc(c.name)}</button>`).join('')}</div>
       <div class="row"><input class="grow" data-nc placeholder="Novo contador (ex.: copos de água)" aria-label="Novo contador"><input data-ncg inputmode="numeric" placeholder="meta" aria-label="Meta" style="width:80px;flex:none"><button class="btn" data-newc>Criar</button></div>` : ''}
-    ${t.type === 'lista' && !t.link && !t.rtid && p.kind !== 'p' ? `<p class="lab">Mostrar</p>${seg('tfrom', t.from === 'dias' ? 'dias' : 'propria', [['propria', 'Os itens desta grade'], ['dias', 'Todas as tarefas dos dias']])}${t.from === 'dias' ? srcBlockHTML(t) : ''}<p class="muted">${t.from === 'dias' ? `Junta as tarefas de todas as listas ${{ d: 'deste dia', w: 'dos dias desta semana', m: 'dos dias deste mês', y: 'dos dias deste ano', r: 'dos dias deste período' }[p.kind] || 'dos dias'}, inclusive as que vieram do Notion. O que você escrever aqui entra na lista do dia.` : 'Só o que foi escrito nesta grade.'}</p>` : ''}
-    ${t.type === 'lista' ? `<div class="chips"><button data-tbulk>Mudar todas as tarefas desta lista…</button></div>` : ''}
-    ${t.type === 'lista' && !t.link ? `<p class="lab">Estilo da lista</p>${seg('ls', t.ls || 'simbolos', [['simbolos', 'Símbolos'], ['check', 'Caixinha'], ['bullets', 'Marcadores'], ['numeros', 'Números']])}
-      <div class="row">${seg('sdue', t.showDue === false ? 0 : 1, [[1, 'Data ao lado'], [0, 'Sem data ao lado']])}</div>
-      ${p.kind === 'd' || p.kind === 't' && p.key === 'dia' || p.kind === 'x' ? `<p class="lab">Tarefas recorrentes</p>${seg('trot', t.rot === true ? 'sim' : t.rot === false ? 'nao' : 'auto', [['auto', 'Na 1ª lista'], ['sim', 'Nesta lista'], ['nao', 'Nunca aqui']])}<p class="muted">${t.rot === true ? 'As recorrentes do dia entram nesta lista.' : t.rot === false ? 'As recorrentes nunca entram nesta lista.' : 'Entram na primeira lista do dia.'}</p>` : ''}
-      ${S.cfg.props.length ? `<p class="lab">Propriedades ao lado da tarefa</p><div class="chips">${S.cfg.props.map((pr) => `<button data-sprop="${pr.id}" aria-pressed="${(t.showProps || []).includes(pr.id)}">${esc(pr.name || 'Sem nome')}</button>`).join('')}</div>` : ''}
-      ${(t.ls || 'simbolos') !== 'simbolos' ? `<div class="row">${seg('lstrike', t.lstrike === false ? 0 : 1, [[1, 'Riscar ao concluir'], [0, 'Não riscar']])}</div>` : '<p class="muted">Cada símbolo segue o que está em Ajustes › Símbolos.</p>'}
-      ${NT.linked() && NT.conns().length ? `<p class="lab">Notion</p>
-        <select data-tndb aria-label="Banco do Notion desta grade"><option value=""${!NT.connFor(t) ? ' selected' : ''}>Só no app (sem Notion)</option>${NT.conns().map((c) => `<option value="${c.id}"${t.ndb === c.id ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
-        ${NT.connFor(t) ? `<p class="muted">${NT.connFor(t).auto === false ? 'Este banco só recebe quando você manda.' : 'Tudo que entra nesta grade vai para lá.'}</p><div class="chips"><button data-tpull>Trazer…</button><button data-tsend>Enviar…</button></div>
-        ${tog('tapon', NT.connFor(t).autoPull?.on, 'Trazer sozinho deste banco', 'Ao abrir o app e a cada 15 minutos.')}` : ''}` : ''}` : ''}
-    ${t.type === 'lista' ? `<details class="help" data-ts="filtro"${TS_OPEN.has('filtro') ? ' open' : ''}><summary>Filtro e ordem${t.link ? ' (só desta grade)' : ''}</summary>
+    ${t.type === 'tarefas' && t.link ? `<p class="muted">Usa a mesma visualização de outra grade (quais tarefas, filtro, estilo). Para mudar, edite a original ou desligue em “Ligar a outra grade”.</p>` : ''}
+    ${t.type === 'tarefas' && !t.rtid && !t.link ? (() => { const sc = scopeOf(t, p), kk = isT(p) ? KIND_OF[p.key] || 'd' : p.kind; return `<p class="lab">Quais tarefas</p>${seg('tscope', sc, [['dia', { d: 'Do dia', w: 'Dos dias da semana', m: 'Dos dias do mês', y: 'Dos dias do ano', r: 'Dos dias do período' }[kk] || 'Da semana de hoje'], ['aqui', 'Criadas nesta grade'], ['todas', 'Todas']])}
+      <p class="muted">${sc === 'dia' ? `Mostra as tarefas planejadas para ${kk === 'd' ? 'o dia' : 'os dias'} desta página, venham de onde vierem (outras grades, Notion, recorrentes). O que você escreve aqui entra na masterlist já com ${kk === 'd' ? 'este dia' : 'um dia desta página'}.` : sc === 'aqui' ? 'Como uma lista própria: mostra só as tarefas criadas nesta grade. Elas continuam na masterlist e vão para o Notion como as outras.' : 'Mostra a masterlist inteira. Use o filtro para recortar (ex.: só a matéria Cálculo, ou só as atrasadas).'}</p>
+      ${sc !== 'aqui' ? srcBlockHTML(t) : ''}`; })() : ''}
+    ${t.type === 'tarefas' || t.type === 'lista' ? `<div class="chips"><button data-tbulk>${t.type === 'tarefas' ? 'Mudar todas as tarefas' : 'Mudar todos os itens'} desta grade…</button>${t.type === 'tarefas' ? '<button data-go="tarefas">Abrir a masterlist</button>' : ''}</div>` : ''}
+    ${(t.type === 'tarefas' && !t.link) || (t.type === 'lista' && !t.link) ? `<p class="lab">Estilo</p>${t.type === 'tarefas' ? (t.rtid ? '<p class="muted">O estilo da rotina se escolhe em Ajustes › Rotinas.</p>' : seg('ls', t.ls || 'simbolos', [['simbolos', 'Símbolos'], ['check', 'Caixinha']])) : seg('ls', t.ls === 'simbolos' ? 'check' : t.ls || 'check', [['check', 'Caixinha'], ['bullets', 'Marcadores'], ['numeros', 'Números']])}
+      ${t.type === 'tarefas' ? `<div class="row">${seg('sdue', t.showDue === false ? 0 : 1, [[1, 'Data ao lado'], [0, 'Sem data ao lado']])}</div>
+      ${S.cfg.props.length ? `<p class="lab">Propriedades ao lado da tarefa</p><div class="chips">${S.cfg.props.map((pr) => `<button data-sprop="${pr.id}" aria-pressed="${(t.showProps || []).includes(pr.id)}">${esc(pr.name || 'Sem nome')}</button>`).join('')}</div>` : ''}` : ''}
+      ${(t.ls || (t.type === 'tarefas' ? 'simbolos' : 'check')) !== 'simbolos' ? `<div class="row">${seg('lstrike', t.lstrike === false ? 0 : 1, [[1, 'Riscar ao concluir'], [0, 'Não riscar']])}</div>` : '<p class="muted">Cada símbolo segue o que está em Ajustes › Símbolos.</p>'}
+      ${t.type === 'lista' ? `<p class="muted">Uma lista comum é só desta grade: não entra na masterlist de tarefas.</p>` : ''}
+      ${t.type === 'lista' && NT.linked() ? (() => { const lc = NT.conns().filter((c) => !NT.isTasksConn(c)), c = NT.connFor(t); return `<p class="lab">Notion</p>
+        ${lc.length ? `<select data-tndb aria-label="Banco do Notion desta lista"><option value=""${!c ? ' selected' : ''}>Só no app (sem Notion)</option>${lc.map((x) => `<option value="${x.id}"${t.ndb === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
+        ${c ? `<p class="muted">A lista mostra o que está em “${esc(c.name)}” e atualiza sozinha ao abrir. O que você escreve aqui vai para lá.</p><div class="chips"><button data-tpull>Escolher o que trazer…</button></div>` : '<p class="muted">Ex.: um banco de livros que já li. O banco das tarefas não aparece aqui: as tarefas ficam na masterlist.</p>'}`
+          : '<p class="muted">Conecte um banco para listas em Ajustes › Notion (o banco das tarefas não serve para listas).</p>'}`; })() : ''}` : ''}
+    ${t.type === 'lista' && !t.link ? `<p class="lab">Mostrar</p>${seg('fst', t.flt?.st || 'todas', [['todas', 'Todos'], ['afazer', 'Não marcados'], ['feitas', 'Marcados']])}<div class="row">${seg('fdl', t.doneLast ? 1 : 0, [[0, 'Marcados no lugar'], [1, 'Marcados no fim']])}</div>` : ''}
+    ${t.type === 'tarefas' && !t.link ? `<details class="help" data-ts="filtro"${TS_OPEN.has('filtro') ? ' open' : ''}><summary>Filtro e ordem</summary>
         <p class="lab">Mostrar</p>${seg('fst', t.flt?.st || 'todas', [['todas', 'Todas'], ['afazer', 'A fazer'], ['feitas', 'Feitas']])}
+        <p class="lab">Arquivadas</p>${seg('farq', t.flt?.arq || '', [['', 'Esconder'], ['mostrar', 'Mostrar também'], ['so', 'Só as arquivadas']])}
         <p class="lab">Só estes símbolos</p><div class="chips cats">${S.cfg.cats.map((c) => `<button data-fcat="${c.id}" aria-pressed="${!!t.flt?.cats?.includes(c.id)}">${svg(c.shape, c.color, false, 16)} ${esc(c.name)}</button>`).join('')}</div>
-        <p class="lab">Data</p>${seg('fdue', ['data', 'entre'].includes(t.flt?.due) || /^(pagina|psemana|pmes|pano|pper:|wd)/.test(t.flt?.due || '') ? '-' : t.flt?.due || '', [['', 'Qualquer'], ['com', 'Com data'], ['sem', 'Sem data'], ['hoje', 'Hoje'], ['semana', 'Esta semana'], ['atrasadas', 'Atrasadas']])}
+        <p class="lab">Prazo</p>${seg('fdue', ['data', 'entre'].includes(t.flt?.due) || /^(pagina|psemana|pmes|pano|pper:|wd)/.test(t.flt?.due || '') ? '-' : t.flt?.due || '', [['', 'Qualquer'], ['com', 'Com data'], ['sem', 'Sem data'], ['hoje', 'Hoje'], ['semana', 'Esta semana'], ['atrasadas', 'Atrasadas']])}
         <p class="lab">Relativo à página que mostra esta lista</p>
         ${seg('fdue', t.flt?.due || '', [['pagina', 'Dia dela'], ['psemana', 'Semana dela'], ['pmes', 'Mês dela'], ['pano', 'Ano dela']])}
         ${PLISTS().length ? `<div class="chips">${PLISTS().map((L) => `<button data-fdue="pper:${L.id}" aria-pressed="${t.flt?.due === 'pper:' + L.id}">Período: ${esc(L.name || 'Períodos')}</button>`).join('')}</div>` : ''}
@@ -2549,7 +2959,7 @@ function tileSheet(tid) {
     ${t.showTitle ? `<div class="row">${seg('tf', t.tf || 'sans', [['sans', 'Normal'], ['serif', '<span class="serif">Serifada</span>']])}</div><div class="row">${seg('tsz', t.tsz || 'm', [['p', 'P'], ['m', 'M'], ['g', 'G']])}<div class="seg"><button data-fmt="tb" aria-pressed="${!!t.tb}"><b>N</b></button><button data-fmt="ti" aria-pressed="${!!t.ti}"><i>I</i></button></div></div>${swatches('tc', t.tc)}` : '<p class="muted">Sem título a grade começa direto no conteúdo. O texto acima vira a dica do campo.</p>'}
     ${t.type === 'texto' || t.type === 'nota' ? `<p class="lab">Aparência do texto</p><div class="row">${seg('xs', t.xs || 'm', [['p', 'P'], ['m', 'M'], ['g', 'G'], ['gg', 'GG']])}${seg('xa', t.xa || 'esq', [['esq', 'Esquerda'], ['centro', 'Centro'], ['dir', 'Direita']])}</div>
       <div class="row">${seg('xf', t.xf || 'sans', [['sans', 'Normal'], ['serif', '<span class="serif">Serifada</span>']])}${t.type === 'texto' ? seg('xl', t.xl || '', [['', 'Liso'], ['pautado', 'Pautado'], ['pontilhado', 'Pontilhado'], ['quadriculado', 'Quadriculado']]) : ''}</div>` : ''}
-    ${['lista', 'texto', 'nota'].includes(t.type) ? `<p class="lab">Texto</p><div class="row"><div class="seg"><button data-fmt="xb" aria-pressed="${!!t.xb}"><b>N</b></button><button data-fmt="xi" aria-pressed="${!!t.xi}"><i>I</i></button></div></div>${swatches('xc', t.xc)}` : ''}
+    ${['lista', 'tarefas', 'texto', 'nota'].includes(t.type) ? `<p class="lab">Texto</p><div class="row"><div class="seg"><button data-fmt="xb" aria-pressed="${!!t.xb}"><b>N</b></button><button data-fmt="xi" aria-pressed="${!!t.xi}"><i>I</i></button></div></div>${swatches('xc', t.xc)}` : ''}
     `)}
     ${tsec('tamanho', 'Tamanho e encaixe', `
     ${fitBox(eff(t, p), p)}
@@ -2557,10 +2967,10 @@ function tileSheet(tid) {
     ${tsec('ligar', t.link ? 'Ligada a outra página' : 'Ligar a outra página', `
     <p class="lab">Ligar a uma grade de outra página</p>
     <select data-tlink aria-label="Grade ligada"><option value="">Não ligada (conteúdo próprio)</option>${linkOptions(p, t)}</select>
-    <p class="muted">${t.link ? 'Esta grade mostra e edita o conteúdo da original: o que mudar aqui muda lá. Tamanho e título continuam desta página.' : 'Ligada, ela mostra a mesma lista, texto ou contador de outra página, e tudo que você muda vale para as duas.'}</p>
+    <p class="muted">${t.type === 'tarefas' ? (t.link ? 'Usa a mesma visualização da outra grade: mudou lá, muda aqui.' : 'Ligada a outra grade de Tarefas, esta passa a usar a mesma visualização (quais tarefas, filtro e estilo). As tarefas são sempre as mesmas: a masterlist.') : t.link ? 'Esta grade mostra e edita o conteúdo da original: o que mudar aqui muda lá. Tamanho e título continuam desta página.' : 'Ligada, ela mostra a mesma lista, texto ou contador de outra página, e tudo que você muda vale para as duas.'}</p>
     `, t.rtid ? 'hide' : '')}
-    ${t.type === 'lista' && NT.ready() ? tsec('notion', 'Notion', `
-    ${t.type === 'lista' && NT.ready() ? `<p class="lab">Notion</p><div class="chips"><button data-tsend>Enviar agora o que esta grade mostra</button></div>${seg('sendbtn', t.sendBtn ? 1 : 0, [[0, 'Sem botão na grade'], [1, 'Botão de enviar na grade']])}<p class="muted">Envia só o que passa pelo filtro desta grade, mesmo com o envio automático desligado.</p>` : ''}
+    ${t.type === 'tarefas' && NT.tasksConn() ? tsec('notion', 'Notion', `
+    ${t.type === 'tarefas' && NT.tasksConn() ? `<p class="lab">Notion</p><p class="muted">As tarefas vão para “${esc(NT.tasksConn().name)}”, o banco das tarefas.</p><div class="chips"><button data-tsend>Enviar agora o que esta grade mostra</button></div>${seg('sendbtn', t.sendBtn ? 1 : 0, [[0, 'Sem botão na grade'], [1, 'Botão de enviar na grade']])}<p class="muted">Envia só o que passa pelo filtro desta grade, mesmo com o envio automático desligado.</p>` : ''}
     `) : ''}
     <p class="lab">Grade</p><div class="chips"><button data-dup>Duplicar</button><button class="danger" data-tdel>Apagar</button></div>`;
   setTimeout(() => SHEET?.bg.addEventListener('toggle', (e) => { const k = e.target.dataset?.ts; if (k) e.target.open ? TS_OPEN.add(k) : TS_OPEN.delete(k); }, true), 0);
@@ -2585,12 +2995,15 @@ function tileSheet(tid) {
       else if (d.sealk) t.sealk = d.sealk;
       else if ('sealpick' in d) return pickSymbol(t.sealc || '#b43a2e', (v) => { t.seals = v; commit(p); tileSheet(tid); });
       else if ('envinner' in d) { if (!LETTER_OPEN.has(t.id) && t.lock) return toast('Abra a carta primeiro.'); return tileSheet(t.inner.id); }
-      else if (d.type === 'rotina') { t.type = 'lista'; t.items ||= []; t.rtid ||= (S.cfg.rotinas || []).find((r) => r.v === 2)?.id; if (!t.title) t.showTitle = true; fixRtLink(p, t); }
+      else if (d.type === 'rotina') { if (t.type === 'lista' && (t.items || []).length && !confirm('Os itens desta lista vão para a masterlist de tarefas. Continuar?')) return; listToTasks(p, t); t.type = 'tarefas'; delete t.link; t.rtid ||= (S.cfg.rotinas || []).find((r) => r.v === 2)?.id; if (!t.title) t.showTitle = true; }
       else if (d.type) {
         if (t.rtid) { delete t.rtid; delete t.rday; delete t.link; }
+        if (d.type === 'tarefas' && t.type === 'lista') { if ((t.items || []).length && !confirm('Os itens desta lista viram tarefas na masterlist (e aparecem nesta grade). Continuar?')) return; listToTasks(p, t); t.scope = 'aqui'; }
+        if (t.link && (d.type === 'tarefas') !== (t.type === 'tarefas')) delete t.link;
         t.type = d.type;
+        if (t.type === 'tarefas') { delete t.items; delete t.from; delete t.ndb; }
         if (t.type === 'carta' && !t.inner) t.inner = initType({ id: uid(), isInner: true, w: 6, h: 0, title: '', showTitle: false, type: 'texto' });
-        if (t.type === 'lista') t.items ||= [];
+        if (t.type === 'lista') { t.items ||= []; if (!t.ls || t.ls === 'simbolos') t.ls = 'check'; }
         if (t.type === 'texto' && t.text == null) t.text = '';
         if (t.type === 'habitos') { t.habits ||= S.cfg.habits.map((h) => h.id); t.period ||= 'mes'; }
         if (t.type === 'contador') { t.counters ||= (S.cfg.counters || []).map((c) => c.id); t.cper ||= 'sempre'; }
@@ -2631,6 +3044,8 @@ function tileSheet(tid) {
         if (on === '1' && i < 0) a.push(rid); else if (on === '0' && i >= 0) a.splice(i, 1);
         if (!a.length) delete t.srcRotIds;
       }
+      else if (d.farq != null) { (t.flt ||= {}).arq = d.farq || undefined; if (!d.farq) delete t.flt.arq; }
+      else if (d.tscope) { t.scope = d.tscope; delete t.homeRef; }
       else if (d.tfrom) { if (d.tfrom === 'dias') { if ((t.items || []).length && !confirm('Esta grade tem itens próprios. Eles ficam guardados, mas não aparecem enquanto ela mostrar as tarefas dos dias. Continuar?')) return; t.from = 'dias'; } else delete t.from; }
       else if (d.tog) { t.tog = d.tog === '1'; if (!t.tog) delete t.coll; }
       else if (d.adj) t.adj = d.adj === '1';
@@ -2638,8 +3053,6 @@ function tileSheet(tid) {
       else if ('tsend' in d) { closeSheet(); return sendSheet({ tile: t, page: p }); }
       else if ('tbulk' in d) { closeSheet(); return setTimeout(() => bulkSheet(p, t), 30); }
       else if (d.sdue) t.showDue = d.sdue === '1';
-      else if (d.trot) t.rot = d.trot === 'sim' ? true : d.trot === 'nao' ? false : undefined;
-      else if (d.putrot) { const r = S.cfg.rotinas.find((x) => x.id === d.putrot); const L = tgt(p, t); if (r) { putRoutine(L.p, L.t, r); toast('Rotina posta'); } }
       else if (d.sprop) { const a = (t.showProps ||= []); const i = a.indexOf(d.sprop); i >= 0 ? a.splice(i, 1) : a.push(d.sprop); }
       else if (d.pfck) { const [pid, v] = d.pfck.split('|'); ((t.flt ||= {}).pf ||= {})[pid] = v; }
       else if (d.pfload) { const pr = S.cfg.props.find((x) => x.id === d.pfload), rel = pr && relOf(pr); if (rel) NT.relPages(rel.conn, rel.col).then(() => { if (SHEET) redraw(); }).catch((err) => toast('Notion: ' + err.message)); return; }
@@ -2732,13 +3145,19 @@ function tileSheet(tid) {
       }
       if (e.target.matches('[data-tcnt]')) { t.tcnt = e.target.value; commit(p); return; }
       if (e.target.matches('[data-calheat]')) { t.calHeat = e.target.value; commit(p); render(); return; }
-      if (e.target.matches('[data-trt]')) { t.rtid = e.target.value; fixRtLink(p, t); commit(p); render(); redraw(); return; }
+      if (e.target.matches('[data-trt]')) { t.rtid = e.target.value; commit(p); render(); redraw(); return; }
       if (e.target.matches('select[data-xk], select[data-xv], select[data-xop]')) {
         const dd = e.target.dataset, [k, i] = (dd.xk || dd.xv || dd.xop).split('|'), c = condArr(t, k)[+i];
         if (!c) return;
         if (dd.xk != null) { c.k = e.target.value; delete c.v; delete c.op; delete c.d1; delete c.d2; if (DATE_K[c.k]) c.v = 'com'; if (c.k === 'simbolo') c.v = S.cfg.cats[0]?.id; if (c.k === 'estado') c.v = 'afazer'; }
         else if (dd.xop != null) { c.op = e.target.value; if (c.op !== 'igual') delete c.v; }
         else c.v = e.target.value;
+        commit(p); render(); redraw(); return;
+      }
+      if (e.target.matches('[data-tlink]') && t.type === 'tarefas') { // tarefas: liga só a visualização
+        const v = e.target.value, s2 = src(t);
+        if (!v) { if (s2) { const c = clone(s2.t); delete c.id; delete c.link; Object.assign(t, c); if ((c.scope || scopeOf(c, s2.p)) === 'aqui' && !c.homeRef) t.homeRef = HOME(s2.p, s2.t); } delete t.link; }
+        else { const [pg, tile2] = v.split('|'); t.link = { pg, tile: tile2 }; }
         commit(p); render(); redraw(); return;
       }
       if (e.target.matches('[data-tlink]')) {
@@ -2748,9 +3167,11 @@ function tileSheet(tid) {
         commit(p); render(); redraw(); return;
       }
       if (e.target.matches('[data-tndb]')) {
-        t.ndb = e.target.value; commit(p);
-        const c = NT.connFor(t);
-        if (c && c.auto !== false && !isT(p)) t.items.forEach((it) => NT.queueItem(p.id, t.id, it.id));
+        t.ndb = e.target.value;
+        const twin = t.ndb && Object.values(S.pages).flatMap((q) => (q?.tiles || []).filter((u) => u !== t && u.type === 'lista' && u.ndb === t.ndb))[0];
+        if (twin) { t.items = clone(twin.items || []); toast('Esta lista agora mostra o mesmo que as outras ligadas a esse banco'); }
+        commit(p);
+        if (NT.connFor(t) && !isT(p)) { delete LIST_PULLED[t.id]; listAutoPull(p, t, true); }
         redraw();
       }
     },
@@ -2791,7 +3212,7 @@ function fitBox(t, p) {
   </div>`;
 }
 /** Editor de condições (filtros e regras de cor). key: 'f' = filtro da grade, 'r0', 'r1'… = regras de cor. */
-const CK_FIELDS = () => [['data', 'Data'], ['concl', 'Concluída em'], ['criada', 'Criada em'], ['estado', 'Estado'], ['simbolo', 'Símbolo'], ['texto', 'Texto'], ...S.cfg.props.map((pr) => ['p:' + pr.id, pr.name || 'Sem nome'])];
+const CK_FIELDS = () => [['dia', 'Dia'], ['data', 'Prazo'], ['concl', 'Concluída em'], ['criada', 'Criada em'], ['estado', 'Estado'], ['arq', 'Arquivo'], ['simbolo', 'Símbolo'], ['texto', 'Texto'], ...S.cfg.props.map((pr) => ['p:' + pr.id, pr.name || 'Sem nome'])];
 const CK_DATES = (k) => [['com', k === 'data' ? 'tem data' : 'preenchida'], ['sem', 'vazia'], ['hoje', 'hoje'], ['semana', 'esta semana'], ...(k === 'data' ? [['atrasadas', 'atrasada']] : []),
   ['pagina', 'no dia da página'], ['psemana', 'na semana da página'], ['pmes', 'no mês da página'], ['pano', 'no ano da página'],
   ...PLISTS().map((L) => ['pper:' + L.id, 'no período da página (' + (L.name || 'Períodos') + ')']),
@@ -2802,6 +3223,7 @@ function condVal(c, key, i) {
   if (DATE_K[c.k]) return `<select data-xv="${at}" aria-label="Quando">${opts(CK_DATES(c.k), c.v || 'com')}</select>
     ${c.v === 'data' ? `<input type="date" data-xd1="${at}" value="${esc(c.d1 || '')}" aria-label="Data">` : ''}
     ${c.v === 'entre' ? `<div class="row"><input class="grow" type="date" data-xd1="${at}" value="${esc(c.d1 || '')}" aria-label="De"><input class="grow" type="date" data-xd2="${at}" value="${esc(c.d2 || '')}" aria-label="Até"></div>` : ''}`;
+  if (c.k === 'arq') return `<select data-xv="${at}" aria-label="Arquivo">${opts([['1', 'arquivada'], ['0', 'não arquivada']], c.v || '1')}</select>`;
   if (c.k === 'estado') return `<select data-xv="${at}" aria-label="Estado">${opts([['afazer', 'a fazer'], ['feitas', 'feita']], c.v || 'afazer')}</select>`;
   if (c.k === 'simbolo') return `<select data-xv="${at}" aria-label="Símbolo">${opts(S.cfg.cats.map((x) => [x.id, x.name]), c.v || S.cfg.cats[0]?.id)}</select>`;
   if (c.k === 'texto') return `<input data-xv="${at}" value="${esc(c.v || '')}" placeholder="contém…" aria-label="Contém o texto">`;
@@ -2826,9 +3248,9 @@ function condEd(cs, key, addLabel = '+ condição') {
 /** "O que aparece aqui": as fontes de uma visualização. */
 function srcBlockHTML(t) {
   const rs = (S.cfg.rotinas || []).filter((r) => r.v === 2);
-  const rtog = (r) => { const on = rotOk(t, r.id); return `<div class="trow"><span><b>Rotina ${esc(r.name || 'sem nome')}</b>${on ? `<small>${t.type === 'lista' ? 'As com dia, no dia delas; as sem dia, sem data.' : 'Só as tarefas que têm dia.'}</small>` : ''}</span><button class="tsw" role="switch" aria-checked="${on}" aria-label="Rotina ${esc(r.name || '')}" data-srcro="${r.id}|${on ? 0 : 1}"><i></i></button></div>`; };
+  const rtog = (r) => { const on = rotOk(t, r.id); return `<div class="trow"><span><b>Rotina ${esc(r.name || 'sem nome')}</b>${on ? `<small>${t.type === 'tarefas' ? 'As com dia, no dia delas; as sem dia, nas páginas de semana, mês ou período.' : 'Só as tarefas que têm dia.'}</small>` : ''}</span><button class="tsw" role="switch" aria-checked="${on}" aria-label="Rotina ${esc(r.name || '')}" data-srcro="${r.id}|${on ? 0 : 1}"><i></i></button></div>`; };
   return `<p class="lab">O que aparece aqui</p>
-    ${tog('srcl', srcLists(t), 'Tarefas das listas')}
+    ${tog('srcl', srcLists(t), 'Tarefas comuns', 'Todas as que não são de rotina')}
     ${rs.map(rtog).join('')}`;
 }
 function colorRulesHTML(t) {
@@ -2865,30 +3287,18 @@ function relOf(pr) {
 // ---------------- mudar todas de uma vez ----------------
 /** As tarefas que uma grade de lista mostra agora (respeita o filtro), já com a página e a grade onde cada uma mora. */
 function bulkTargets(p, t) {
-  if (t.from === 'dias') {
-    return visibleItems({ ...t, items: gatherDays(p, t) }, p).map((x) => {
-      const [pid, tid] = String(x._src || '').split('|'), P = S.pages[pid], T = P && findTile(P, tid), it = T?.items?.find((y) => y.id === x.id);
-      return it ? { P, T, it } : null;
-    }).filter(Boolean);
-  }
-  const L = tgt(p, t), v = t.link ? { ...L.t, flt: t.flt, sort: t.sort } : t.rtid ? t : L.t;
-  const base = t.rtid ? findTile(L.p, L.t.id) || L.t : L.t;
-  return visibleItems(v.items ? v : { ...v, items: base.items }, p).map((it) => ({ P: L.p, T: base, it }));
+  if (t.type === 'tarefas') return visibleItems({ ...viewOf(t), items: tasksFor(t, p) }, p).map((it) => ({ P: TP, T: TT, it }));
+  const L = tgt(p, t);
+  return visibleItems(L.t, p).map((it) => ({ P: L.p, T: L.t, it }));
 }
 /** Grade desta página que mostra a tarefa (para "mudar todas desta lista" a partir da folha da tarefa). */
-function showingTile(p, tid) {
-  if (cur && cur !== p) {
-    const own = cur.tiles.find((x) => x.type === 'lista' && (x.link?.tile === tid || x.from === 'dias' || x.rtid && x.id === tid));
-    if (own) return { p: cur, t: own };
-  }
-  return { p, t: findTile(p, tid) };
-}
+
 function bulkSheet(p, t) {
-  const props = S.cfg.props.filter((pr) => !relOf(pr));
-  const firstCheck = props.find((pr) => /arquiv/i.test(pr.name || '')) || props.find((pr) => pr.type === 'check');
-  let what = firstCheck ? 'p:' + firstCheck.id : 'done', val = firstCheck ? '1' : '1';
+  const tk = t.type === 'tarefas', props = tk ? S.cfg.props.filter((pr) => !relOf(pr)) : [];
+  let what = tk ? 'arq' : 'done', val = '1';
   const valUI = () => {
     if (what === 'done') return seg('bkv', val, [['1', 'Feitas'], ['0', 'A fazer']]);
+    if (what === 'arq') return seg('bkv', val, [['1', 'Arquivar'], ['0', 'Desarquivar']]);
     if (what === 'cat') return `<div class="chips cats">${S.cfg.cats.map((c) => `<button data-bkcat="${c.id}" aria-pressed="${c.id === val}">${svg(c.shape, c.color, false, 16)} ${esc(c.name)}</button>`).join('')}</div>`;
     const pr = S.cfg.props.find((x) => 'p:' + x.id === what); if (!pr) return '';
     if (pr.type === 'check') return seg('bkv', val, [['1', 'Marcar'], ['0', 'Desmarcar']]);
@@ -2898,8 +3308,8 @@ function bulkSheet(p, t) {
   const draw = () => {
     const n = bulkTargets(p, t).length;
     return `<div class="shh"><h3>Mudar todas de uma vez</h3><button class="lk" data-close>fechar</button></div>
-      <p class="muted">Vale para as ${n} ${n === 1 ? 'tarefa' : 'tarefas'} que ${esc(t.title ? '“' + t.title + '”' : 'esta lista')} mostra agora${t.flt && Object.keys(t.flt).length ? ' (com o filtro dela)' : ''}.</p>
-      <p class="lab">O que mudar</p><div class="chips">${props.map((pr) => `<button data-bkw="p:${pr.id}" aria-pressed="${what === 'p:' + pr.id}">${esc(pr.name || 'Sem nome')}</button>`).join('')}<button data-bkw="done" aria-pressed="${what === 'done'}">Feita</button><button data-bkw="cat" aria-pressed="${what === 'cat'}">Símbolo</button></div>
+      <p class="muted">Vale para ${n === 1 ? 'a' : 'as'} ${n} ${n === 1 ? 'tarefa' : 'tarefas'} que ${esc(t.title ? '“' + t.title + '”' : 'esta grade')} mostra agora${t.flt && Object.keys(t.flt).length ? ' (com o filtro dela)' : ''}.</p>
+      <p class="lab">O que mudar</p><div class="chips">${tk ? `<button data-bkw="arq" aria-pressed="${what === 'arq'}">Arquivo</button>` : ''}${props.map((pr) => `<button data-bkw="p:${pr.id}" aria-pressed="${what === 'p:' + pr.id}">${esc(pr.name || 'Sem nome')}</button>`).join('')}<button data-bkw="done" aria-pressed="${what === 'done'}">${tk ? 'Feita' : 'Marcado'}</button>${tk ? `<button data-bkw="cat" aria-pressed="${what === 'cat'}">Símbolo</button>` : ''}</div>
       <p class="lab">Para</p>${valUI()}
       <button class="btn prim wide" data-bkgo${n ? '' : ' disabled'}>Aplicar a ${n} ${n === 1 ? 'tarefa' : 'tarefas'}</button>
       ${NT.ready() ? '<p class="muted">As que estão no Notion são atualizadas lá também.</p>' : ''}`;
@@ -2908,6 +3318,7 @@ function bulkSheet(p, t) {
     const xs = bulkTargets(p, t), pages = new Set(), pr = S.cfg.props.find((x) => 'p:' + x.id === what);
     for (const { P, T, it } of xs) {
       if (what === 'done') { if (catOf(it.cat).fix) continue; it.done = val === '1'; it.doneAt = it.done ? it.doneAt || today() : ''; }
+      else if (what === 'arq') it.arq = val === '1';
       else if (what === 'cat') { if (!val) continue; it.cat = val; }
       else if (pr) { it.props ||= {}; it.props[pr.id] = pr.type === 'check' ? val === '1' : pr.type === 'numero' && val !== '' ? +val : val; }
       pages.add(P); if (notionOk(P)) NT.queueItem(P.id, T.id, it.id);
@@ -2954,22 +3365,28 @@ function itemSheet(p, tid, iid) {
     if (pr.type === 'opcao') return `<select data-prop="${pr.id}"><option value=""></option>${String(pr.options || '').split(',').map((o) => o.trim()).filter(Boolean).map((o) => `<option${o === v ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
     return `<input data-prop="${pr.id}" value="${esc(v)}">`;
   };
+  const tk = p.kind === 'tk', from = OPEN_FROM, rr = it.rot && rotOf(it.rot.r);
   const draw = () => {
     const k = catOf(it.cat);
     return `<div class="shh">${k.fix ? `<span class="sym big">${svg(k.shape, k.color, k.fix === 'cheio', 26)}</span>` : `<button class="sym big" data-done aria-label="${it.done ? 'Desmarcar' : 'Concluir'}">${svg(k.shape, k.color, it.done, 26)}</button>`}<button class="lk" data-close>pronto</button></div>
     <textarea class="ta big" data-itext rows="1" aria-label="Texto">${esc(it.text)}</textarea>
-    <div class="chips cats">${S.cfg.cats.map((c) => `<button data-icat="${c.id}" aria-pressed="${c.id === it.cat}">${svg(c.shape, c.color, false, 16)} ${esc(c.name)}</button>`).join('')}</div>
+    ${tk ? `<div class="chips cats">${S.cfg.cats.map((c) => `<button data-icat="${c.id}" aria-pressed="${c.id === it.cat}">${svg(c.shape, c.color, false, 16)} ${esc(c.name)}</button>`).join('')}</div>` : ''}
+    ${rr ? `<p class="muted">Da rotina <b>${esc(rr.name || '')}</b>.</p>` : ''}
+    ${tk && it.arq ? '<p class="muted">Arquivada: não aparece nas grades nem nos calendários (só na masterlist, em “Arquivadas”).</p>' : ''}
     <div class="props">
-      <label>Data<input type="date" data-due value="${esc(it.due || '')}"></label>
+      ${tk ? `<label>Dia<input type="date" data-day value="${esc(it.day || '')}"></label>` : ''}
+      ${tk ? `<label>Arquivo<input type="checkbox" data-iarq ${it.arq ? 'checked' : ''}></label>` : ''}
+      <label>${tk ? 'Prazo' : 'Data'}<input type="date" data-due value="${esc(it.due || '')}"></label>
       ${it.done || it.doneAt ? `<label>Concluída em<input type="date" data-doneat value="${esc(it.doneAt || '')}"></label>` : ''}
       ${it.created ? `<label>Criada em<span>${fmtLong(it.created)}</span></label>` : ''}
-      ${S.cfg.props.map((pr) => `<label>${esc(pr.name || 'Sem nome')}${propField(pr)}</label>`).join('')}
+      ${tk ? S.cfg.props.map((pr) => `<label>${esc(pr.name || 'Sem nome')}${propField(pr)}</label>`).join('') : ''}
     </div>
+    ${tk ? '<p class="muted pdhelp"><b>Dia</b>: em que dia ela aparece no diário. <b>Prazo</b>: até quando precisa ficar pronta.</p>' : ''}
     <label class="f">Notas<textarea class="ta" data-notes rows="2">${esc(it.notes || '')}</textarea></label>
     ${it.np && Object.keys(it.np).length ? `<details class="help npv"><summary>No Notion (da última vez que trouxe)</summary><div class="props">${Object.entries(it.np).map(([k, v]) => `<label>${esc(k)}<span>${esc(v || '—')}</span></label>`).join('')}</div></details>` : ''}
-    <p class="muted">${NT.ready() && !isT(p) ? (it.nid ? 'No Notion ✓' : 'Vai para o Notion') : ''}</p>
+    <p class="muted">${tk ? (NT.tasksConn() ? (it.nid ? 'No Notion ✓' : NT.sendsTask(it) ? 'Vai para o Notion' : '') : '') : NT.connFor(t) ? (it.nid ? 'No Notion ✓' : 'Vai para o Notion') : ''}</p>
     ${GC.linked() && !isT(p) ? `<div class="chips"><button data-gsend>${it.gev ? '<i class="gdot" style="background:#4a7"></i>Ver evento no Google Agenda' : 'Enviar para o Google Agenda…'}</button></div>` : ''}
-    <div class="chips">${p.kind === 'd' ? '<button data-mig>Levar para amanhã</button>' : ''}<button data-ibulk>Mudar todas desta lista…</button><button class="danger" data-idel>Apagar</button></div>`;
+    <div class="chips">${tk && !it.rot ? `<button data-mig>${it.day && it.day >= today() ? 'Levar para o dia seguinte' : 'Levar para amanhã'}</button>` : ''}${from || !tk ? '<button data-ibulk>Mudar todas desta lista…</button>' : ''}<button class="danger" data-idel>Apagar</button></div>`;
   };
   const set = () => { commitSoon(p); };
   openSheet(draw, {
@@ -2978,7 +3395,7 @@ function itemSheet(p, tid, iid) {
       const d = b.dataset;
       if ('done' in d) { it.done = !it.done; it.doneAt = it.done ? today() : ''; }
       else if ('gsend' in d) {
-        const day = it.due || (p.kind === 'd' ? p.key : ymd(ctxDate(p))), back = () => itemSheet(p, tid, iid);
+        const day = it.day || it.due || (p.kind === 'd' ? p.key : p.kind === 'tk' ? today() : ymd(ctxDate(p))), back = () => itemSheet(p, tid, iid);
         const o = { backOnClose: true, saved: (r, cal) => { if (r?.id) it.gev = { id: r.id, cal }; commit(p); }, deleted: () => { delete it.gev; commit(p); } };
         commit(p);
         if (it.gev) GC.getEvent(it.gev.cal, it.gev.id).then((ev) => eventSheet(day, ev, back, o)).catch(() => { delete it.gev; commit(p); toast('O evento não está mais na agenda; dá para enviar de novo.'); back(); });
@@ -3000,7 +3417,7 @@ function itemSheet(p, tid, iid) {
       }
       else if (d.icat) it.cat = d.icat;
       else if ('mig' in d) { closeSheet(); migrate(p, t, it); render(); return; }
-      else if ('ibulk' in d) { const w = showingTile(p, t.id); closeSheet(); setTimeout(() => bulkSheet(w.p, w.t), 30); return; }
+      else if ('ibulk' in d) { const w = from || { p, t }; closeSheet(); setTimeout(() => bulkSheet(w.p, w.t), 30); return; }
       else if ('idel' in d) { SHEET.onClose = null; closeSheet(); removeItem(p, t, it); render(); return; }
       else return;
       set(); redraw();
@@ -3010,13 +3427,14 @@ function itemSheet(p, tid, iid) {
       if ('itext' in d) it.text = el.value.replace(/\n/g, ' ');
       else if ('relq' in d) { relQ = el.value; const box = SHEET.bg.querySelector('.rellist'); const pages = relList(relOpen); if (box && pages) { const ids = it.relIds?.[relOpen] || []; box.innerHTML = pages.filter((x) => !relQ || x.title.toLowerCase().includes(relQ.toLowerCase())).slice(0, 80).map((x) => `<button data-relpick="${relOpen}|${x.id}" aria-pressed="${ids.includes(x.id)}">${esc(x.title)}</button>`).join('') || '<span class="muted">Nenhuma página.</span>'; } return; }
       else if ('notes' in d) it.notes = el.value;
+      else if ('day' in d) it.day = el.value;
       else if ('due' in d) it.due = el.value;
       else if ('doneat' in d) it.doneAt = el.value;
       else if (d.prop) it.props[d.prop] = el.type === 'checkbox' ? el.checked : el.value;
       else return;
       set();
     },
-    change(e) { if (e.target.dataset.prop && e.target.type === 'checkbox') { it.props[e.target.dataset.prop] = e.target.checked; set(); } },
+    change(e) { if (e.target.dataset.prop && e.target.type === 'checkbox') { it.props[e.target.dataset.prop] = e.target.checked; set(); } if ('iarq' in e.target.dataset) { it.arq = e.target.checked; set(); } },
     close() {
       if (!it.text.trim()) { const i = t.items.indexOf(it); if (i >= 0) t.items.splice(i, 1); if (it.nid) NT.queueArchive(it.nid); commit(p); return; }
       if (JSON.stringify(it) !== before) { commit(p); if (notionOk(p)) NT.queueItem(p.id, t.id, it.id); }
@@ -3125,6 +3543,7 @@ function insertToken(inp, tok) {
   const at = start + tok.length; inp.focus(); inp.setSelectionRange(at, at);
 }
 function sampleFor(conn) {
+  if (NT.isTasksConn(conn) && S.tasks.length) { const it = S.tasks[S.tasks.length - 1], [pid, tid] = String(it.home || '').split('|'), hp = S.pages[pid]; return { it, p: hp?.tiles ? hp : TP, t: hp?.tiles?.find((x) => x.id === tid) || TT }; }
   for (const p of Object.values(S.pages)) {
     if (!p || p.del || !p.tiles) continue;
     for (const t of p.tiles) if (t.type === 'lista' && NT.connFor(t)?.id === conn.id && t.items.length) return { it: t.items[t.items.length - 1], p, t };
@@ -3156,7 +3575,12 @@ view.addEventListener('focusin', (e) => { const el = e.target; if (R.view === 'a
 view.addEventListener('keyup', (e) => { const el = e.target; if (R.view === 'ajustes' && el.matches?.('[data-rval]') && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) { const cn = el.closest('[data-conn]'); const conn = cn && NT.connById(cn.dataset.conn); if (conn) formulaHelp(el, conn); } });
 
 // ---------------- escolher banco da conta ----------------
-async function sourcesSheet() {
+/** Liga a masterlist a um banco (e oferece mandar as tarefas que já existem). */
+function connectTasks(c) {
+  NT.setTasksConn(c.id); NT.loadSchema(c, true).catch(() => {});
+  if (S.tasks.length && confirm(`Mandar agora as ${S.tasks.length} tarefas do Ponto para “${c.name}”? (as que já estão lá são só atualizadas)`)) NT.queueEverything(c.id);
+}
+async function sourcesSheet(role = 'list') {
   let list = null, msg = 'Carregando seus bancos…', q = '';
   const draw = () => `<div class="shh"><h3>Seus bancos do Notion</h3><button class="lk" data-close>fechar</button></div>
     <input data-sq value="${esc(q)}" placeholder="Procurar" aria-label="Procurar banco" style="width:100%">
@@ -3167,8 +3591,8 @@ async function sourcesSheet() {
     async click(e, redraw) {
       const b = e.target.closest('[data-src]'); if (!b) return;
       msg = 'Conectando…'; redraw();
-      try { const c = await NT.addSource(list[+b.dataset.src]); msg = `"${c.name}" conectado.`; } catch (err) { msg = 'Erro: ' + err.message; }
-      redraw();
+      try { const c = await NT.addSource(list[+b.dataset.src]); msg = `"${c.name}" conectado.`; if (role === 'tasks') { closeSheet(); connectTasks(c); render(); toast(`Masterlist ligada a “${c.name}”`); return; } } catch (err) { msg = 'Erro: ' + err.message; }
+      redraw(); render();
     },
     input(e) { if ('sq' in e.target.dataset) { q = e.target.value; const box = SHEET.bg.querySelector('.srcs'); const tmp = document.createElement('div'); tmp.innerHTML = draw(); box.innerHTML = tmp.querySelector('.srcs').innerHTML; } },
   });
@@ -3342,6 +3766,7 @@ function toast(msg, action, fn) {
 }
 
 // ---------------- eventos ----------------
+let OPEN_FROM = null; // grade que mostrava a tarefa aberta (para "mudar todas desta lista")
 view.addEventListener('click', async (e) => {
   const b = e.target.closest('button,[data-go],[data-moodpick],b[data-cnt],.wd[data-calday]');
   if (!b) return;
@@ -3349,15 +3774,19 @@ view.addEventListener('click', async (e) => {
   const tEl = b.closest('[data-tile]'), lt = tEl && cur ? findTile(cur, tEl.dataset.tile) : null;
   const L = lt ? tgt(cur, lt) : null, t = L?.t || null;
   const itEl = b.closest('[data-item]');
+  if (itEl) OPEN_FROM = null;
   let it = itEl && t?.items ? t.items.find((x) => x.id === itEl.dataset.item) : null;
-  if (itEl?.dataset.src && R.view === 'page') { // item de "todas as tarefas dos dias": age na lista de origem
+  if (itEl?.dataset.src && (R.view === 'page' || R.view === 'tarefas')) { // tarefa da masterlist: age nela
     const [pid, tid] = itEl.dataset.src.split('|'), P2 = S.pages[pid], T2 = P2 && findTile(P2, tid), it2 = T2?.items.find((x) => x.id === itEl.dataset.item);
+    OPEN_FROM = lt && R.view === 'page' ? { p: cur, t: lt } : null;
     if (it2) return pageClick(b, d, T2, it2, P2, lt);
   }
 
   if (d.go) { go(d.go); return; }
   if (d.sres) { // resultado da busca: abre a página e a tarefa
-    const [pid, tid, iid] = d.sres.split('|'), P = S.pages[pid], h = pageHref(P);
+    const [pid, tid, iid] = d.sres.split('|'), P = S.pages[pid], x = pid === 'tarefas' && taskById(iid);
+    const h = x ? (x.day ? '#dia/' + x.day : '#tarefas') : pageHref(P);
+    OPEN_FROM = null;
     if (h) { location.hash = h; setTimeout(() => itemSheet(S.pages[pid], tid, iid), 200); } else itemSheet(P, tid, iid);
     return;
   }
@@ -3382,6 +3811,7 @@ view.addEventListener('click', async (e) => {
     return;
   }
   if (R.view === 'page') return pageClick(b, d, t, it, L?.p || cur, lt);
+  if (R.view === 'tarefas') { await masterClick(b, d); return; }
   if (R.view === 'casa' || R.view === 'caderno') return booksClick(b, d);
   if (R.view === 'ajustes') return settingsClick(b, d);
 });
@@ -3399,7 +3829,7 @@ function pageClick(b, d, t, it, dp = cur, lt = t) {
     el.value = el.value.replace(/(^|\s)\/([^\s/]*)$/, '$1/' + d.slash + ' ');
     slash(el, t, dp); el.focus(); return;
   }
-  if ('toggle' in d && it) { if (catOf(it.cat).fix) return itemSheet(dp, t.id, it.id); setDone(dp, t, it, !it.done); refreshTile(lt.id); return; }
+  if ('toggle' in d && it) { if (catOf(it.cat).fix) return itemSheet(dp, t.id, it.id); setDone(dp, t, it, !it.done); if (lt && R.view === 'page') refreshTile(lt.id); else render(); return; }
   if ('open' in d && it) return itemSheet(dp, t.id, it.id);
   if ('addcat' in d && t) return pop(b, catPop(), (v) => { t.addCat = v; commit(dp); refreshTile(lt.id); view.querySelector(`[data-tile="${lt.id}"] .addin`)?.focus(); });
   if (d.off && t) { OFF[lt.id] = (OFF[lt.id] || 0) + +d.off; refreshTile(lt.id); return; }
@@ -3516,7 +3946,7 @@ async function autoPull(force = false, only = '') {
     if (!AP_OPENED.has(c.id)) return true; // ao abrir o app, atualizar a página ou voltar para ele
     return every > 0 && (!at || now - at >= every * 60000);
   };
-  const due = NT.conns().filter((c) => c.autoPull?.on && (!only || c.id === only) && shouldRun(c));
+  const due = NT.conns().filter((c) => NT.isTasksConn(c) && c.autoPull?.on && (!only || c.id === only) && shouldRun(c));
   if (!due.length) return;
   apBusy = true;
   let changed = 0;
@@ -3525,7 +3955,7 @@ async function autoPull(force = false, only = '') {
     const [x, y] = apRange(c.autoPull.range || 'semana');
     try {
       if (!c.schema) await NT.loadSchema(c, false);
-      const r = await NT.pull(c, x, y, { days: (k) => getPage('d', k) }, c.pullConds);
+      const r = await NT.pull(c, x, y, { tasks: true }, c.pullConds);
       if (r.added || r.updated) toast(`Do Notion: ${r.added ? `${r.added} ${r.added === 1 ? 'nova' : 'novas'}` : ''}${r.added && r.updated ? ', ' : ''}${r.updated ? `${r.updated} ${r.updated === 1 ? 'atualizada' : 'atualizadas'}` : ''}`);
       const n = (r.added || 0) + (r.updated || 0); changed += n;
       st[c.id] = { at: Date.now(), n, undated: r.undated || 0 };
@@ -3538,22 +3968,7 @@ async function autoPull(force = false, only = '') {
 }
 const AP_OPENED = new Set();
 /** Versões antigas às vezes punham tarefas trazidas dentro de grades ligadas (que não mostram os próprios itens): devolve-as para a lista da página. */
-function rescueLinked() {
-  try { if (localStorage.getItem('ponto:rescue1')) return; } catch (e) { return; }
-  let n = 0;
-  for (const p of Object.values(S.pages)) {
-    if (!p || p.del || !p.tiles) continue;
-    const hidden = p.tiles.filter((t) => (t.link || t.rtid) && t.type === 'lista' && (t.items || []).length);
-    if (!hidden.length) continue;
-    let dst = p.tiles.find((x) => x.type === 'lista' && !x.link && !x.rtid && !x.from);
-    if (!dst) { dst = tile('lista', { title: 'Tarefas', showTitle: false }); p.tiles.unshift(dst); }
-    for (const t of hidden) { n += t.items.length; dst.items.push(...t.items); t.items = []; }
-    delete p.virtual; savePage(p);
-  }
-  try { localStorage.setItem('ponto:rescue1', '1'); } catch (e) {}
-  if (n) { toast(`${n} ${n === 1 ? 'tarefa escondida voltou' : 'tarefas escondidas voltaram'} para as listas`); render(); }
-}
-setTimeout(() => { try { rescueLinked(); } catch (e) { console.warn(e); } }, 2500);
+
 // ao abrir: tenta logo e mais algumas vezes, até a conexão com o Notion estar pronta (cada banco roda uma vez por abertura)
 [1200, 4000, 10000, 25000].forEach((ms) => setTimeout(() => autoPull(), ms));
 on('change', (k) => { if (k === 'cfg' || k === 'all') setTimeout(() => autoPull(), 800); });
@@ -3567,9 +3982,9 @@ document.addEventListener('visibilitychange', () => {
 function pullSheet(opts = {}) {
   const [a, b] = pullBounds();
   let from = ymd(a), to = ymd(b), busy = false, msg = '';
-  let conn = opts.conn || (opts.tile ? NT.connFor(opts.tile) : NT.connById(S.cfg.notion.def) || NT.conns()[0]);
-  // uma fonte só: a tarefa mora no dia dela; só numa folha (sem data) entra na própria grade
-  const dest = opts.tile && opts.page?.kind === 'p' ? 'grade' : 'dias';
+  let conn = opts.conn || (opts.tile ? NT.connFor(opts.tile) : NT.tasksConn());
+  // tarefas: entram na masterlist; lista comum: nos itens da própria lista
+  const dest = opts.tile && opts.tile.type === 'lista' ? 'grade' : 'tarefas';
   const PC = () => (conn.pullConds ||= { join: 'e', list: [] });
   const pcondsHTML = () => {
     const pc = PC(), cols = Object.entries(conn.schema).filter(([, ty]) => NT.PULL_TYPES.includes(ty));
@@ -3590,7 +4005,7 @@ function pullSheet(opts = {}) {
       <p class="muted">${pc.list.length ? 'Ficam guardados e valem também para o trazer sozinho.' : 'Ex.: só o que tem a caixinha “Ponto” marcada.'}</p>`;
   };
   // ① o quê  ② filtros  ③ propriedades  ④ para onde — com prévia automática do que vai chegar
-  let what = 'semana', undated = false, pv = null, pvKey = '', pvBusy = false;
+  let what = dest === 'grade' ? 'tudo' : 'semana', undated = false, pv = null, pvKey = '', pvBusy = false;
   const RANGES = [['hoje', 'Hoje'], ['semana', 'Esta semana'], ['7dias', 'Próximos 7 dias'], ['mes', 'Este mês'], ['entre', 'Entre datas'], ['tudo', 'Tudo']];
   const span = () => (what === 'tudo' ? [null, null] : what === 'entre' ? [from <= to ? from : to, from <= to ? to : from] : apRange(what));
   const PULLF = NT.MAP_FIELDS().filter(([f]) => !['source', 'day'].includes(f));
@@ -3615,14 +4030,13 @@ function pullSheet(opts = {}) {
   };
   const symSum = () => { const rs = symRules().filter((r) => r.prop); return rs.length ? rs.map((r) => `${r.prop} = ${r.val === 'não' ? 'desmarcada' : r.val === 'sim' && conn.schema?.[r.prop] === 'checkbox' ? 'marcada' : r.val} → ${catOf(r.av).name}`).join(' · ') : 'Sem regra: vale a coluna Categoria, se houver, ou o primeiro símbolo'; };
   const dateCols = () => Object.keys(conn?.schema || {}).filter((k) => conn.schema[k] === 'date');
-  const ownList = (x) => x && x.type === 'lista' && !x.link && !x.rtid && !x.from;
-  const target = () => (dest === 'grade' && opts.tile ? { tile: opts.tile, page: opts.page } : { days: (k) => getPage('d', k), pick: (pg) => (opts.page && pg.id === opts.page.id && ownList(opts.tile) ? opts.tile : null) });
+  const target = () => (dest === 'grade' ? { tile: opts.tile, page: opts.page } : { tasks: true });
   const keyNow = () => JSON.stringify([conn?.id, what, span(), undated, conn?.pullConds, conn?.map, conn?.rules, conn?.pullDate, dest]);
   const loadPv = () => {
     const k = keyNow(); if (pvBusy || k === pvKey || !conn?.schema) return;
     pvBusy = true; pvKey = k; const me = SHEET;
     const [x, y] = span();
-    NT.pull(conn, x, y, target(), conn.pullConds, { undated: what === 'tudo' || undated ? today() : '', dry: true })
+    NT.pull(conn, x, y, target(), conn.pullConds, { undated: what === 'tudo' || undated, dry: true })
       .then((r) => { pv = r; }).catch((err) => { pv = { err: err.message }; })
       .finally(() => { pvBusy = false; if (SHEET === me) { SHEET.redraw(); if (keyNow() !== pvKey) loadPv(); } });
   };
@@ -3641,28 +4055,28 @@ function pullSheet(opts = {}) {
     setTimeout(loadPv, 0);
     const dc = dateCols(), cur = NT.dateColOf(conn || {})[0];
     return `<div class="shh"><h3>Trazer do Notion</h3><button class="lk" data-close>fechar</button></div>
-    ${!opts.tile && NT.conns().length > 1 ? seg('pconn', conn?.id, NT.conns().map((c) => [c.id, esc(c.name)])) : `<p class="muted">De: <b>${esc(conn?.name || '—')}</b></p>`}
-    ${!conn ? '<p class="muted">Conecte um banco em Ajustes › Notion.</p>' : `
+    <p class="muted">De: <b>${esc(conn?.name || '—')}</b>${dest === 'tarefas' ? ' · para a masterlist' : ' · para esta lista'}</p>
+    ${!conn ? `<p class="muted">${dest === 'tarefas' ? 'Escolha o banco das tarefas em Ajustes › Notion.' : 'Escolha um banco para esta lista no ⋯ dela.'}</p>` : `
     <p class="step"><span>1</span>O quê</p>
-    ${seg('pwhat', what, RANGES)}
+    ${dest === 'grade' ? '<p class="muted">Tudo do banco que passar nos filtros abaixo.</p>' : seg('pwhat', what, RANGES)}
     ${what === 'entre' ? `<div class="pit"><div class="dates"><label><small>de</small><input type="date" data-pf value="${from}"></label><label><small>até</small><input type="date" data-pt value="${to}"></label></div></div>` : ''}
     ${what !== 'tudo' ? (dc.length > 1 ? `<label class="srow"><span>Pela data em</span><select data-pdate>${dc.map((k) => `<option${k === cur ? ' selected' : ''}>${esc(k)}</option>`).join('')}</select></label>` : dc.length ? `<p class="muted">Pela coluna de data <b>${esc(cur)}</b>.</p>` : '<p class="muted warn">Este banco não tem coluna de data: escolha “Tudo”.</p>') : ''}
-    ${what !== 'tudo' ? tog('pund', undated, 'Também as que não têm data', undated ? 'Vão para o dia de hoje.' : '') : ''}
+    ${what !== 'tudo' ? tog('pund', undated, 'Também as que não têm data', undated ? 'Entram sem dia: aparecem na masterlist e nas grades que mostram todas.' : '') : ''}
     <p class="step"><span>2</span>Filtros do Notion</p>
     ${fold('pf:' + conn.id, fsum(nCond() ? `${nCond()} ${nCond() === 1 ? 'filtro' : 'filtros'}` : 'Sem filtro', nCond() > 1 ? (PC().join === 'ou' ? 'basta um valer' : 'todos valem') : 'toque para escolher colunas e valores'), conn.schema ? pcondsHTML() : '', false, 'sub')}
     <p class="step"><span>3</span>O que vem de cada tarefa</p>
     ${fold('pm:' + conn.id, fsum('Nome → texto da tarefa', mapSum()), colRows() + '<p class="muted">Vale também para o trazer sozinho.</p>', false, 'sub')}
-    ${fold('ps:' + conn.id, fsum('Símbolo', symSum()), symRules().map(symRow).join('') + '<button class="lk" data-sradd>+ regra de símbolo</button><p class="muted">Vale a primeira que bater. Também para o trazer sozinho.</p>', false, 'sub')}
-    <p class="muted wherenote">${dest === 'grade' ? 'Como esta é uma folha sem data, as tarefas entram nesta grade.' : `Cada tarefa vai para a lista do dia dela${undated || what === 'tudo' ? ' (as sem data, para hoje)' : ''}. Qualquer lista que mostre “todas as tarefas dos dias” também as mostra.`}</p>
+    ${dest === 'tarefas' ? fold('ps:' + conn.id, fsum('Símbolo', symSum()), symRules().map(symRow).join('') + '<button class="lk" data-sradd>+ regra de símbolo</button><p class="muted">Vale a primeira que bater. Também para o trazer sozinho.</p>', false, 'sub') : ''}
+    <p class="muted wherenote">${dest === 'grade' ? 'Os itens entram nesta lista; o que sair do Notion sai dela também. Ela se atualiza sozinha ao abrir.' : `Cada tarefa entra na masterlist com o dia dela (a data do Notion)${undated || what === 'tudo' ? '; as sem data entram sem dia' : ''}. Toda grade de Tarefas que olha para esse dia mostra a tarefa.`}</p>
     ${pvHTML()}
     <button class="btn prim wide" data-pgo${!pv?.total || busy ? ' disabled' : ''}>${busy ? 'Trazendo…' : pv?.total ? `Trazer ${pv.total} ${pv.total === 1 ? 'tarefa' : 'tarefas'}` : 'Trazer'}</button>
     ${msg ? `<p class="msg">${esc(msg)}</p>` : ''}
-    <div class="apbox">${tog('papon', conn.autoPull?.on, 'Trazer sozinho deste banco', 'Ao abrir o app e a cada 15 minutos, do período abaixo, com os filtros acima.')}${conn.autoPull?.on ? seg('paprange', conn.autoPull.range || 'semana', AP_RANGES) : ''}</div>`}`;
+    ${dest === 'tarefas' ? `<div class="apbox">${tog('papon', conn.autoPull?.on, 'Trazer sozinho', 'Ao abrir o app e a cada 15 minutos, do período abaixo, com os filtros acima.')}${conn.autoPull?.on ? seg('paprange', conn.autoPull.range || 'semana', AP_RANGES) : ''}</div>` : ''}`}`;
   };
   const run = async (redraw) => {
     if (busy || !conn || !pv?.total) return;
     const [x, y] = span();
-    if (what === 'tudo') {
+    if (what === 'tudo' && dest === 'tarefas') {
       if (!confirm(`Importar tudo do banco “${conn.name}”: ${pv.total} tarefas (${pv.added} novas, ${pv.updated} já no Ponto). Continuar?`)) return;
       const w = prompt(`Vão ser importadas ${pv.total} tarefas. Para confirmar, escreva CONFIRMAR`);
       if (String(w || '').trim().toUpperCase() !== 'CONFIRMAR') { msg = 'Nada foi importado.'; redraw(); return; }
@@ -3670,11 +4084,9 @@ function pullSheet(opts = {}) {
     busy = true; msg = ''; redraw();
     try {
       const tg = target();
-      const r = await NT.pull(conn, x, y, tg, conn.pullConds, { undated: what === 'tudo' || undated ? today() : '' });
-      if (tg.tile) commit(opts.page);
-      const ot = opts.tile;
-      if (ot && ot.type === 'lista' && !ot.from && !ot.link && !(ot.items || []).length && ['w', 'm', 'y', 'r'].includes(opts.page?.kind)) { ot.from = 'dias'; commit(opts.page); toast('Esta grade agora mostra as tarefas dos dias'); }
-      msg = (r.added || r.updated ? `Pronto: ${r.added} ${r.added === 1 ? 'nova' : 'novas'}, ${r.updated} ${r.updated === 1 ? 'atualizada' : 'atualizadas'}.` : `Nada novo: as ${r.total} já estavam iguais.`) + (r.undated && !tg.tile ? ` ${r.undated === 1 ? 'A sem data foi' : `As ${r.undated} sem data foram`} para hoje.` : '');
+      const r = await NT.pull(conn, x, y, tg, conn.pullConds, { undated: what === 'tudo' || undated, mirror: dest === 'grade' });
+      if (tg.tile) { commit(opts.page); LIST_PULLED[opts.tile.id] = Date.now(); }
+      msg = (r.added || r.updated ? `Pronto: ${r.added} ${r.added === 1 ? 'nova' : 'novas'}, ${r.updated} ${r.updated === 1 ? 'atualizada' : 'atualizadas'}.` : `Nada novo: as ${r.total} já estavam iguais.`) + (r.undated && !tg.tile ? ` ${r.undated === 1 ? 'A sem data entrou' : `As ${r.undated} sem data entraram`} sem dia.` : '');
       pvKey = ''; // a prévia muda (as novas agora "já têm")
     } catch (err) { msg = 'Notion: ' + err.message; }
     busy = false; redraw(); render();
@@ -3733,9 +4145,14 @@ function sendSheet(opts = {}) {
   const f = { st: 'afazer', cat: '', due: '', prop: '', val: '', grade: opts.tile ? 'filtro' : 'todas', only: 'novas' };
   const pool = () => {
     const out = [];
-    if (opts.tile) {
+    if (opts.tile?.type === 'tarefas') {
+      const all = tasksFor(opts.tile, opts.page), items = f.grade === 'filtro' ? visibleItems({ ...viewOf(opts.tile), items: all }, opts.page) : all;
+      items.forEach((it) => out.push({ p: TP, t: TT, it }));
+    } else if (opts.tile) {
       const items = f.grade === 'filtro' ? visibleItems(opts.tile) : opts.tile.items;
       items.forEach((it) => out.push({ p: opts.page, t: opts.tile, it }));
+    } else if (NT.isTasksConn(conn)) {
+      S.tasks.forEach((it) => out.push({ p: TP, t: TT, it }));
     } else {
       for (const p of Object.values(S.pages)) {
         if (p.del || !p.tiles) continue;
@@ -3747,7 +4164,7 @@ function sendSheet(opts = {}) {
       if (f.st === 'afazer' && it.done) return false;
       if (f.st === 'feitas' && !it.done) return false;
       if (f.cat && it.cat !== f.cat) return false;
-      if (f.due === 'com' && !it.due) return false;
+      if (f.due === 'com' && !it.due && !it.day) return false;
       if (f.due === 'semana' && !(it.due && it.due >= wk[0] && it.due <= wk[1])) return false;
       if (f.due === 'atrasadas' && !(it.due && it.due < today() && !it.done)) return false;
       if (f.prop) { const v = it.props?.[f.prop]; if (String(v ?? '').trim().toLowerCase() !== f.val.trim().toLowerCase() && !(v === true && /^(sim|s|1|x)$/i.test(f.val))) return false; }
@@ -3758,7 +4175,7 @@ function sendSheet(opts = {}) {
   const draw = () => {
     const n = pool().length;
     return `<div class="shh"><h3>Enviar para o Notion</h3><button class="lk" data-close>fechar</button></div>
-    <p class="muted">Para: ${esc(conn?.name || '—')}${opts.tile ? ' · desta grade' : ' · todas as grades ligadas a este banco'}</p>
+    <p class="muted">Para: ${esc(conn?.name || '—')}${opts.tile ? ' · desta grade' : NT.isTasksConn(conn) ? ' · todas as tarefas (masterlist)' : ' · todas as listas ligadas a este banco'}</p>
     ${opts.tile ? `<p class="lab">Quais</p>${seg('sgrade', f.grade, [['filtro', 'O que o filtro da grade mostra'], ['todas', 'Tudo da grade']])}` : ''}
     <p class="lab">Estado</p>${seg('sst', f.st, [['afazer', 'Não concluídas'], ['feitas', 'Concluídas'], ['todas', 'Todas']])}
     <p class="lab">Símbolo</p><div class="chips cats"><button data-scat="" aria-pressed="${!f.cat}">Qualquer</button>${S.cfg.cats.map((c) => `<button data-scat="${c.id}" aria-pressed="${f.cat === c.id}">${svg(c.shape, c.color, false, 16)} ${esc(c.name)}</button>`).join('')}</div>
@@ -3792,7 +4209,7 @@ function booksClick(b, d) {
   if ('bfav' in d && book) { book.fav = !book.fav; saveCfg(); render(); toast(book.fav ? 'Favoritado' : 'Saiu dos favoritos'); return; }
   if ('newbook' in d) { const nb = { id: uid(), name: 'Novo caderno', sheets: [], u: Date.now() }; S.cfg.books.push(nb); saveCfg(); editNext = true; go('c/' + nb.id); setTimeout(() => view.querySelector('[data-bname]')?.select(), 50); return; }
   if ('newsheet' in d && book) {
-    const p = { id: 'f-' + uid(), kind: 'p', key: '', title: 'Nova folha', showTitle: true, ts: 'm', tiles: [tile('lista', { title: '', showTitle: false })] };
+    const p = { id: 'f-' + uid(), kind: 'p', key: '', title: 'Nova folha', showTitle: true, ts: 'm', tiles: [tile('tarefas', { title: '', showTitle: false, scope: 'aqui' })] };
     p.key = p.id; savePage(p);
     book.sheets.push(p.id); saveCfg(); editNext = true; go('f/' + p.id); return;
   }
@@ -3860,7 +4277,7 @@ function modelosHTML() {
   return ms.map((m, i) => `<div class="md" data-md="${m.id}"><div class="mdt"><input class="mdname" data-mdname value="${esc(m.name || '')}" placeholder="Nome do modelo" aria-label="Nome do modelo"><span class="tag">${KN[m.kind] || ''}</span><span class="muted">${esc(tplSummary(m))}</span></div>
     <div class="chips"><a class="btn" href="#modelo/${m.id}">Editar grades</a><button data-mdrules>Quando usar</button>${i ? '<button data-mdup aria-label="Subir">↑</button>' : ''}<button class="danger" data-mddel>Apagar</button></div></div>`).join('');
 }
-const WHEN_DIA = [['semana', 'Dias da semana'], ['diames', 'Dia do mês'], ['nesimo', 'Ex.: 1ª segunda do mês'], ['apos', 'Em relação a outra data…'], ['primeira', 'Primeira semana do mês'], ['ultima', 'Última semana do mês'], ['meses', 'Meses do ano']];
+const WHEN_DIA = [['cada', 'A cada X dias, semanas, meses…'], ['semana', 'Dias da semana'], ['diames', 'Dia do mês'], ['nesimo', 'Ex.: 1ª segunda do mês'], ['apos', 'Em relação a outra data…'], ['primeira', 'Primeira semana do mês'], ['ultima', 'Última semana do mês'], ['meses', 'Meses do ano']];
 const NTH5 = [[1, '1ª'], [2, '2ª'], [3, '3ª'], [4, '4ª'], [-1, 'Última']];
 const wdChips = (attr, i, cur) => `<div class="chips wdc">${WD1.map((l, j) => `<button data-${attr}="${i}|${j}" aria-pressed="${+cur === j}" aria-label="${WDN[j]}">${l}</button>`).join('')}</div>`;
 /** Uma condição de "quando" (modelos, recorrentes, rotinas). */
@@ -3873,9 +4290,46 @@ function whenCondUI(w, i, modes) {
     ${w.mode === 'diames' ? `<div class="chips doms">${[...Array(31)].map((_, j) => `<button data-mddom="${i}|${j + 1}" aria-pressed="${(w.dom || []).map(Number).includes(j + 1)}">${j + 1}</button>`).join('')}<button data-mddom="${i}|-1" aria-pressed="${(w.dom || []).map(Number).includes(-1)}">último</button></div>` : ''}
     ${w.mode === 'nesimo' ? `${seg('mdn', `${i}|${w.n ?? 1}`, NTH5.map(([v, l]) => [`${i}|${v}`, l]))}${wdChips('mdnwd', i, w.nwd ?? 1)}` : ''}
     ${w.mode === 'apos' ? relUI(w, i, ref) : ''}
+    ${w.mode === 'cada' ? cadaUI(w, i) : ''}
     ${w.mode && w.mode !== 'manual' ? `<p class="lab">${w.mode === 'meses' ? 'Meses' : 'Só nestes meses (opcional)'}</p><div class="chips mons">${MES3.map((l, j) => `<button data-mdmo="${i}|${j}" aria-pressed="${(w.months || []).includes(j)}">${l}</button>`).join('')}</div>` : ''}</div>`;
 }
 /** Editor de "em relação a outra data", em três passos. */
+let CADA_REC = false; // a folha aberta é de uma tarefa recorrente (tem "contar da última vez que foi feita")
+function cadaUI(w, i) {
+  const N = Math.max(1, Math.round(+w.ev || 1)), un = w.un || 'semana', st = isDate(w.st) ? w.st : today(), s0 = parse(st), feita = CADA_REC && w.base === 'feita';
+  const P = (v, l) => [`${i}|${v}`, l];
+  const pre = [[1, 'dia', 'Todo dia'], [2, 'dia', 'Dia sim, dia não'], [3, 'dia', 'A cada 3 dias'], [15, 'dia', 'A cada 15 dias'], [1, 'semana', 'Toda semana'], [2, 'semana', 'A cada 2 semanas'], [3, 'semana', 'A cada 3 semanas'], [1, 'mes', 'Todo mês'], [2, 'mes', 'A cada 2 meses'], [3, 'mes', 'A cada 3 meses'], [6, 'mes', 'A cada 6 meses'], [1, 'ano', 'Todo ano']];
+  const wds = (w.wds?.length ? w.wds : [s0.getDay()]).map(Number), mdom = (w.mdom?.length ? w.mdom : [s0.getDate()]).map(Number);
+  const shiftable = un !== 'semana' && !(un === 'dia' && w.cont === 'uteis') && !(un === 'mes' && w.mm === 'util');
+  const fdt = (k) => `${+k.slice(8)}/${+k.slice(5, 7)}/${k.slice(0, 4)}`;
+  return `<div class="relbox cadabox">
+    <p class="step"><span>1</span>A cada</p>
+    <div class="row cadarow"><input data-cev="${i}" type="number" min="1" max="999" inputmode="numeric" value="${N}" aria-label="Quantos"> ${seg('cun', `${i}|${un}`, [P('dia', CADA_UN.dia[N === 1 ? 0 : 1]), P('semana', CADA_UN.semana[N === 1 ? 0 : 1]), P('mes', CADA_UN.mes[N === 1 ? 0 : 1]), P('ano', CADA_UN.ano[N === 1 ? 0 : 1])])}</div>
+    <div class="chips cadapre">${pre.map(([n, u, l]) => `<button data-cpre="${i}|${n}|${u}" aria-pressed="${N === n && un === u && !(u === 'dia' && w.cont === 'uteis')}">${l}</button>`).join('')}<button data-cpre="${i}|1|util" aria-pressed="${N === 1 && un === 'dia' && w.cont === 'uteis'}">Todo dia útil</button></div>
+    ${CADA_REC ? `<p class="lab">Contar a partir</p>${seg('cbase', `${i}|${w.base || 'data'}`, [P('data', 'Da data de início (calendário fixo)'), P('feita', 'Da última vez que foi feita')])}
+      <p class="muted">${feita ? `A próxima só aparece depois que a anterior for feita, ${N} ${CADA_UN[un][N === 1 ? 0 : 1]} depois. Se atrasar, ela fica em hoje até você fazer.` : 'As datas seguem o calendário, feita ou não a anterior.'}</p>` : ''}
+    <p class="step"><span>2</span>${{ dia: 'Quais dias contam', semana: 'Em quais dias da semana', mes: 'Em que dia do mês', ano: 'Em que dia do ano' }[un]}</p>
+    ${un === 'dia' ? seg('ccont', `${i}|${w.cont || 'corridos'}`, [P('corridos', 'Dias corridos'), P('uteis', 'Só dias úteis (seg. a sex.)')]) : ''}
+    ${un === 'semana' && !feita ? `<div class="chips wdc">${WD1.map((l, j) => `<button data-cwd="${i}|${j}" aria-pressed="${wds.includes(j)}" aria-label="${WDN[j]}">${l}</button>`).join('')}</div><p class="muted">Dá para escolher vários (ex.: terça e quinta, a cada 2 semanas).</p>` : ''}
+    ${un === 'mes' && !feita ? `${seg('cmm', `${i}|${w.mm || 'mesmo'}`, [P('mesmo', `Dia ${s0.getDate()} (o do início)`), P('dia', 'Escolher dias'), P('nesimo', 'nª [dia] da semana'), P('util', 'Dia útil')])}
+      ${w.mm === 'dia' ? `<div class="chips doms">${[...Array(31)].map((_, j) => `<button data-cmdom="${i}|${j + 1}" aria-pressed="${mdom.includes(j + 1)}">${j + 1}</button>`).join('')}<button data-cmdom="${i}|-1" aria-pressed="${mdom.includes(-1)}">último</button></div>` : ''}
+      ${w.mm === 'nesimo' ? `${seg('cmn', `${i}|${w.mn ?? 1}`, NTH5.map(([v, l]) => P(v, l)))}${wdChips('cmwd', i, w.mwd ?? s0.getDay())}` : ''}
+      ${w.mm === 'util' ? seg('cmu', `${i}|${w.mu ?? 1}`, [P(1, '1º'), P(2, '2º'), P(3, '3º'), P(5, '5º'), P(-2, 'Penúltimo'), P(-1, 'Último')]) : ''}
+      ${!w.mm || w.mm === 'mesmo' || w.mm === 'dia' ? `<p class="lab">Mês que não tem esse dia (ex.: 31)</p>${seg('cmclamp', `${i}|${w.mclamp || 'ultimo'}`, [P('ultimo', 'Usa o último dia'), P('pula', 'Pula esse mês')])}` : ''}` : ''}
+    ${un === 'ano' && !feita ? `${seg('cya', `${i}|${w.ya || 'data'}`, [P('data', `${s0.getDate()} de ${MESES[s0.getMonth()]} (a do início)`), P('nesimo', 'nª [dia] de um mês')])}
+      ${w.ya === 'nesimo' ? `<div class="chips mons">${MES3.map((l, j) => `<button data-cym="${i}|${j}" aria-pressed="${+(w.ym ?? s0.getMonth()) === j}">${l}</button>`).join('')}</div>${seg('cyn', `${i}|${w.yn ?? 1}`, NTH5.map(([v, l]) => P(v, l)))}${wdChips('cywd', i, w.ywd ?? s0.getDay())}` : ''}` : ''}
+    ${shiftable ? `<p class="lab">Se cair no sábado ou domingo</p>${seg('cfds', `${i}|${w.fds || 'mantem'}`, [P('mantem', 'Fica'), P('seg', 'Passa para segunda'), P('sex', 'Volta para sexta'), P('perto', 'Dia útil mais perto'), ...(feita ? [] : [P('pula', 'Pula')])])}` : ''}
+    <p class="step"><span>3</span>${feita ? 'Primeira vez' : 'Começa em'}</p>
+    <div class="row cadarow"><input type="date" data-cst="${i}" value="${st}" aria-label="Data de início"><button class="lk" data-csthoje="${i}">hoje</button></div>
+    ${feita ? '' : `<p class="step"><span>4</span>Termina</p>
+    ${seg('cfim', `${i}|${w.fim || 'nunca'}`, [P('nunca', 'Nunca'), P('ate', 'Numa data'), P('vezes', 'Depois de algumas vezes')])}
+    ${w.fim === 'ate' ? `<label class="f">Última data possível<input type="date" data-cate="${i}" value="${esc(w.ate || '')}"></label>` : ''}
+    ${w.fim === 'vezes' ? `<div class="row cadarow"><input data-cvezes="${i}" type="number" min="1" inputmode="numeric" value="${Math.max(1, +w.vezes || 1)}" aria-label="Quantas vezes"><span class="muted">${+w.vezes === 1 ? 'vez' : 'vezes'} no total</span></div>` : ''}
+    <p class="lab">Exceto nestas datas</p>
+    <div class="chips">${(w.exc || []).map((k) => `<button data-cexdel="${i}|${k}" aria-label="Tirar ${fdt(k)}">${fdt(k)} ×</button>`).join('')}</div>
+    <div class="row cadarow"><input type="date" data-cexn="${i}" aria-label="Data para pular"><button class="lk" data-cexadd="${i}">+ pular esta data</button></div>`}
+    <p class="relsum">${esc(cap(cadaSummary({ ...w, base: feita ? 'feita' : 'data' })))}</p></div>`;
+}
 function relUI(w, i, ref) {
   const rel = w.rel || 'depois', cnt = w.cnt || 'wd', wds = relWds(w), an = +(w.an ?? 1), offs = w.offs || [];
   const multiWd = (attr) => `<div class="chips wdc">${WD1.map((l, j) => `<button data-${attr}="${i}|${j}" aria-pressed="${wds.includes(j)}" aria-label="${WDN[j]}">${l}</button>`).join('')}</div>`;
@@ -3902,7 +4356,27 @@ function relUI(w, i, ref) {
 function whenClick(cs, b, modes) {
   const d = b.dataset, two = (v) => { const [i, x] = String(v).split('|'); return [cs[+i] || {}, x]; };
   const tog = (a, v) => { const i = a.indexOf(v); i >= 0 ? a.splice(i, 1) : a.push(v); a.sort((x, y) => x - y); };
-  if (d.mdm) { const [w, x] = two(d.mdm); w.mode = x; }
+  if (d.mdm) { const [w, x] = two(d.mdm); w.mode = x; if (x === 'cada' && !w.un) Object.assign(w, { ev: 2, un: 'semana', st: today(), wds: [parse(today()).getDay()] }); }
+  else if (d.cun) { const [w, x] = two(d.cun); w.un = x; }
+  else if (d.cpre) { const [i2, n, u] = d.cpre.split('|'), w = cs[+i2]; if (!w) return false; w.ev = +n; if (u === 'util') { w.un = 'dia'; w.cont = 'uteis'; } else { w.un = u; if (u === 'dia') w.cont = 'corridos'; } }
+  else if (d.cbase) { const [w, x] = two(d.cbase); w.base = x; }
+  else if (d.ccont) { const [w, x] = two(d.ccont); w.cont = x; }
+  else if (d.cwd) { const [w, x] = two(d.cwd); const a = (w.wds = (w.wds?.length ? w.wds : [parse(isDate(w.st) ? w.st : today()).getDay()]).slice()); tog(a, +x); if (!a.length) a.push(+x); }
+  else if (d.cmm) { const [w, x] = two(d.cmm); w.mm = x; }
+  else if (d.cmdom) { const [w, x] = two(d.cmdom); const a = (w.mdom = (w.mdom?.length ? w.mdom : [parse(isDate(w.st) ? w.st : today()).getDate()]).slice()); tog(a, +x); if (!a.length) a.push(+x); }
+  else if (d.cmn) { const [w, x] = two(d.cmn); w.mn = +x; }
+  else if (d.cmwd) { const [w, x] = two(d.cmwd); w.mwd = +x; }
+  else if (d.cmu) { const [w, x] = two(d.cmu); w.mu = +x; }
+  else if (d.cmclamp) { const [w, x] = two(d.cmclamp); w.mclamp = x; }
+  else if (d.cya) { const [w, x] = two(d.cya); w.ya = x; }
+  else if (d.cym) { const [w, x] = two(d.cym); w.ym = +x; }
+  else if (d.cyn) { const [w, x] = two(d.cyn); w.yn = +x; }
+  else if (d.cywd) { const [w, x] = two(d.cywd); w.ywd = +x; }
+  else if (d.cfds) { const [w, x] = two(d.cfds); w.fds = x; }
+  else if (d.cfim) { const [w, x] = two(d.cfim); w.fim = x; if (x === 'vezes' && !w.vezes) w.vezes = 10; if (x === 'ate' && !w.ate) w.ate = ymd(addDays(parse(today()), 90)); }
+  else if (d.csthoje != null) { const w = cs[+d.csthoje]; if (w) w.st = today(); }
+  else if (d.cexdel) { const [w, x] = two(d.cexdel); w.exc = (w.exc || []).filter((k) => k !== x); }
+  else if (d.cexadd != null) { const w = cs[+d.cexadd], v = b.closest('.cadabox')?.querySelector('[data-cexn]')?.value; if (w && isDate(v)) w.exc = [...new Set([...(w.exc || []), v])].sort(); else return false; }
   else if (d.cj) { const [w, x] = two(d.cj); w.join = x; }
   else if (d.mdwd) { const [w, x] = two(d.mdwd); tog((w.wd ||= []), +x); }
   else if (d.mddom) { const [w, x] = two(d.mddom); tog((w.dom ||= []), +x); }
@@ -3927,13 +4401,18 @@ function whenClick(cs, b, modes) {
   return true;
 }
 function whenInput(cs, el) {
+  if (el.matches('[data-cev]')) { const w = cs[+el.dataset.cev], n = Math.round(+el.value); if (w && n >= 1) { w.ev = Math.min(999, n); return true; } return false; }
+  if (el.matches('[data-cvezes]')) { const w = cs[+el.dataset.cvezes], n = Math.round(+el.value); if (w && n >= 1) { w.vezes = n; return true; } return false; }
+  if (el.matches('[data-cst]') && isDate(el.value)) { const w = cs[+el.dataset.cst]; if (w) { w.st = el.value; return true; } }
+  if (el.matches('[data-cate]') && (isDate(el.value) || !el.value)) { const w = cs[+el.dataset.cate]; if (w) { w.ate = el.value; return true; } }
   if (el.matches('[data-moffx]')) { const w = cs[+el.dataset.moffx]; if (w) { w.offx = el.value; return true; } }
   if (el.matches('[data-mrdate]') && (isDate(el.value) || !el.value)) { const w = cs[+el.dataset.mrdate]; if (w) { w.rdate = el.value; return true; } }
   return false;
 }
 /** Folha "quando acontece" de uma tarefa recorrente ou de uma rotina. */
-function whenSheet(o, title, after) {
+function whenSheet(o, title, after, rec = false) {
   const cs = whenOf(o);
+  CADA_REC = rec;
   const draw = () => {
     const nx = nextOccs(o, today(), 5);
     return `<div class="shh"><h3>${esc(title)}</h3><button class="lk" data-close>pronto</button></div>
@@ -3945,14 +4424,14 @@ function whenSheet(o, title, after) {
     click(e, redraw) { const b = e.target.closest('button'); if (b && whenClick(cs, b, WHEN_DIA)) { saveCfg(); redraw(); } },
     input(e) { if (whenInput(cs, e.target)) cfgSoon(); },
     change(e, redraw) { if (whenInput(cs, e.target)) { saveCfg(); redraw(); } },
-    close() { saveCfg(); after?.(); },
+    close() { CADA_REC = false; saveCfg(); after?.(); },
   });
 }
 function mdSheet(m) {
   const cs = condsOf(m);
   const MODES = { dia: WHEN_DIA,
-    semana: [['primeira', 'Primeira semana do mês'], ['ultima', 'Última semana do mês'], ['diames', 'Semana que tem o dia…'], ['nesimo', 'Semana da 1ª segunda…'], ['meses', 'Meses do ano']],
-    mes: [['meses', 'Meses do ano']], ano: [], folha: [] };
+    semana: [['cada', 'A cada X semanas…'], ['primeira', 'Primeira semana do mês'], ['ultima', 'Última semana do mês'], ['diames', 'Semana que tem o dia…'], ['nesimo', 'Semana da 1ª segunda…'], ['meses', 'Meses do ano']],
+    mes: [['cada', 'A cada X meses…'], ['meses', 'Meses do ano']], ano: [], folha: [] };
   const condUI = (w, i) => whenCondUI(w, i, MODES[m.kind]);
   const auto = cs.length && cs[0].mode !== 'manual';
   const draw = () => `<div class="shh"><h3>Modelo</h3><button class="lk" data-close>pronto</button></div>
@@ -3975,6 +4454,7 @@ function mdSheet(m) {
       saveCfg(); redraw();
     },
     input(e) { if (e.target.matches('input[data-mdn]')) { m.name = e.target.value; cfgSoon(); } else if (whenInput(cs, e.target)) cfgSoon(); },
+    change(e, redraw) { if (whenInput(cs, e.target)) { saveCfg(); redraw(); } },
     close() { saveCfg(); render(); },
   });
 }
@@ -4043,11 +4523,14 @@ function wipeRun(o, apply = false) {
   const inR = (k) => !R || (!!k && k >= R.a && k <= R.b);
   const n = { tasks: 0, texts: 0, habits: 0, mood: 0, counters: 0 }, touched = new Set();
   const walk = (p, ts, fn) => { for (const t of ts || []) { fn(t); if (t.inner) walk(p, [t.inner], fn); } };
+  const gone = S.tasks.filter((it) => (it.rot ? o.rot : o.tasks) && (!o.done || it.done) && inR(it.day || it.due || it.created));
+  n.tasks += gone.length;
+  if (apply && gone.length) { const g = new Set(gone); for (let i = S.tasks.length - 1; i >= 0; i--) if (g.has(S.tasks[i])) S.tasks.splice(i, 1); saveTasks(); }
   for (const p of Object.values(S.pages)) {
     if (!p || p.del) continue;
     const isRot = p.kind === 'rt', pd = pageDay(p);
     walk(p, p.tiles, (t) => {
-      if (Array.isArray(t.items) && t.items.length && (isRot ? o.rot : o.tasks)) {
+      if (Array.isArray(t.items) && t.items.length && !isRot && o.tasks) {
         const keep = t.items.filter((it) => !((!o.done || it.done) && inR(p.kind === 'd' ? pd : it.due || pd || it.created)));
         if (keep.length !== t.items.length) { n.tasks += t.items.length - keep.length; if (apply) { t.items = keep; touched.add(p); } }
       }
@@ -4177,6 +4660,12 @@ async function settingsClick(b, d) {
     if (d.apon) { (conn.autoPull ||= {}).on = d.apon === '1'; saveCfg(); render(); if (conn.autoPull.on) { toast('Trazer automático ligado'); autoPull(true); } return; }
     if (d.aprange) { (conn.autoPull ||= {}).range = d.aprange; saveCfg(); render(); return; }
     if ('apnow' in d) { autoPull(true, conn.id); return; }
+    if (d.ctasks != null) {
+      if (d.ctasks === '1') { connectTasks(conn); toast(`Masterlist ligada a “${conn.name}”`); }
+      else if (confirm(`Desligar a masterlist de “${conn.name}”? Nada é apagado; o banco passa para “outros bancos”.`)) NT.setTasksConn('');
+      render(); return;
+    }
+    if (d.rotout) { S.cfg.notion.rotOut = d.rotout === '1'; saveCfg(); render(); return; }
     if (d.cauto) { conn.auto = d.cauto === '1'; saveCfg(); render(); toast(conn.auto ? 'Envio automático ligado' : 'Agora só envia quando você mandar'); return; }
     if ('cpull' in d) return pullSheet({ conn });
     if ('csend' in d) return sendSheet({ conn });
@@ -4204,7 +4693,7 @@ async function settingsClick(b, d) {
   const recEl = b.closest('[data-rec]'), RC = recEl && (S.cfg.recorrentes || []).find((x) => x.id === recEl.dataset.rec);
   if ('recnew' in d) { (S.cfg.recorrentes ||= []).push({ id: uid(), text: '', cat: S.cfg.cats[0]?.id, when: { conds: [{ mode: 'semana', wd: [parse(today()).getDay()] }] } }); saveCfg(); render(); setTimeout(() => view.querySelector('[data-rec]:last-of-type [data-rectext]')?.focus(), 30); return; }
   if (RC) {
-    if ('recwhen' in d) return whenSheet(RC, 'Repete', () => recurSoon(50));
+    if ('recwhen' in d) return whenSheet(RC, 'Repete', () => recurSoon(50), true);
     if ('recdel' in d) {
       if (!confirm('Apagar esta tarefa recorrente? As que já entraram ficam; a próxima, se ainda não foi feita, sai.')) return;
       const f2 = findItem(RC.inst); if (f2 && !f2.it.done && RC.next >= today()) { f2.t.items.splice(f2.t.items.indexOf(f2.it), 1); savePage(f2.p); if (f2.it.nid) NT.queueArchive(f2.it.nid); }
@@ -4254,15 +4743,18 @@ async function settingsClick(b, d) {
   if ('nclear' in d) { NT.clearFailed(); render(); return; }
   if ('noauth' in d) { try { NT.connectAccount(); } catch (e) { nmsg(e.message); } return; }
   if ('nout' in d) { if (confirm('Desconectar a conta do Notion deste app?')) { NT.disconnectAccount(); render(); } return; }
-  if ('nlist' in d) return sourcesSheet();
+  if ('nlist' in d) return sourcesSheet(d.nrole || 'list');
   if ('ntest' in d) { nmsg('Testando…'); try { await NT.testConnection(); nmsg('Conectado ao Notion ✓'); } catch (e) { nmsg('Não conectou: ' + e.message); } return; }
   if ('ncreate' in d || 'nuse' in d) {
-    const link = $('#nparent').value.trim();
+    const link = (b.closest('details')?.querySelector('[data-nparent]')?.value || '').trim();
     if (!link) return nmsg('Cole o link primeiro.');
     nmsg('Conectando…');
     try {
+      const before = new Set(NT.conns().map((c) => c.id));
       if ('ncreate' in d) await NT.createDatabase(link); else await NT.addDatabase(link);
-      render(); toast('Banco conectado');
+      const nc = NT.conns().find((c) => !before.has(c.id));
+      if (nc && d.nrole === 'tasks') connectTasks(nc);
+      render(); toast(d.nrole === 'tasks' ? 'Masterlist ligada ao banco' : 'Banco conectado');
     } catch (e) { nmsg('Erro: ' + e.message); }
     return;
   }
@@ -4292,6 +4784,8 @@ function authMsg(e) {
 }
 
 view.addEventListener('input', (e) => {
+  if (e.target.matches('[data-mlq]')) { ML.q = e.target.value; clearTimeout(e.target._t); e.target._t = setTimeout(() => { const pos = e.target.selectionStart; render(true); const i = view.querySelector('[data-mlq]'); if (i) { i.focus(); try { i.setSelectionRange(pos, pos); } catch (er) {} } }, 250); return; }
+  if (e.target.matches('[data-mlday]')) { ML.day = e.target.value; return; }
   if (e.target.matches('[data-sq2]')) { SQ = e.target.value; clearTimeout(e.target._t); e.target._t = setTimeout(() => { const box = view.querySelector('#sres'); if (box) box.innerHTML = searchResultsHTML(); }, 120); return; }
   const el = e.target, d = el.dataset;
   if (R.view === 'page') {
@@ -4402,21 +4896,20 @@ view.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && 'addin' in el.dataset && ADDING) { const tid = ADDING; ADDING = null; el.value = ''; refreshTile(tid); }
     return;
   }
+  if (el.matches('[data-mlnew]')) { e.preventDefault(); mlAdd(); return; }
   if (el.matches('[data-addin]')) {
     e.preventDefault();
     const text = el.value.trim(); if (!text) return;
     const lt = findTile(cur, el.closest('[data-tile]').dataset.tile);
-    let L = tgt(cur, lt);
-    if (lt.from === 'dias') { const days = pageDays(cur), k = days.includes(today()) ? today() : days[0], dp = getPage('d', k); L = { p: dp, t: dayList(dp) }; } // entra na lista do dia
-    addItem(L.p, L.t, text, L.t.addCat || S.cfg.cats[0]?.id, lt.rday && lt.rday !== 'todas' && !lt.flt?.due ? { ...(lt.flt || {}), due: 'pagina' } : lt.flt);
+    if (lt.type === 'tarefas') addTaskIn(lt, cur, text, viewOf(lt).addCat || S.cfg.cats[0]?.id); // entra na masterlist
+    else { const L = tgt(cur, lt); addItem(L.p, L.t, text, L.t.addCat || S.cfg.cats[0]?.id, lt.flt); }
     refreshTile(lt.id);
     view.querySelector(`[data-tile="${lt.id}"] .addin`)?.focus();
   } else if (el.matches('[data-waddin]')) {
     e.preventDefault();
     const text = el.value.trim(), k = el.dataset.waddin, tid = el.closest('[data-tile]').dataset.tile;
     if (!text) { WADD = null; refreshTile(tid); return; }
-    const dp = getPage('d', k), lt = listTileOf(dp);
-    addItem(dp, lt, text, WCAT || lt.addCat || S.cfg.cats[0]?.id); WCAT = null;
+    sendTask(newTask({ text, cat: WCAT || S.cfg.cats[0]?.id, day: k })); saveTasks(); WCAT = null;
     refreshTile(tid);
     view.querySelector(`[data-waddin="${k}"]`)?.focus();
   }
@@ -4573,6 +5066,9 @@ let lastDay = today();
 document.addEventListener('visibilitychange', () => { if (!document.hidden && today() !== lastDay) { lastDay = today(); recurSoon(0); render(); } });
 setInterval(() => { if (today() !== lastDay) { lastDay = today(); recurSoon(0); render(); } }, 60000);
 
+// masterlist: com conta, espera a primeira sincronização; sem conta, converte já
+let hadOwner = false; try { hadOwner = !!localStorage.getItem('ponto:owner'); } catch (e) {}
+if (!S.configured || !hadOwner) startMaster();
 render();
 document.body.classList.remove('snap');
 setTimeout(() => { try { migrateRot(); } catch (e) { console.warn(e); } recurSoon(0); }, 400);

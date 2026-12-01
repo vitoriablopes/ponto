@@ -28,12 +28,15 @@ A conexão fica salva na sua conta, então vale para todos os aparelhos. Para da
 
 > Se publicar o Ponto em outro endereço que não `vitoriablopes.github.io`, acrescente esse endereço em `ALLOWED_ORIGINS` no `notion-worker.js`.
 
-## Vários bancos
-- Em **Ajustes › Notion** você conecta quantos bancos quiser (um de tarefas da faculdade, um do Reditus…).
-- Grades ficam **só no app** até você ligar uma a um banco: lápis › ⋯ da grade › **Notion**. Isso vale também para as grades dos modelos (ligue a lista do modelo do dia, por exemplo, e todo dia novo já nasce ligado).
-- Em cada banco: **Envio automático** (o padrão: tudo que entra nas grades ligadas vai na hora) ou **Só quando eu mandar**. No segundo caso, use **Enviar…** e escolha: não concluídas, concluídas ou todas; um símbolo; prazo (com prazo, desta semana, atrasadas); uma característica (propriedade = valor); só as que ainda não foram ou atualizar também. Na grade, "Enviar…" também pode mandar só o que o filtro dela mostra.
-- **Trazer…** (no banco ou na grade): esta semana, tudo, ou de uma data até outra. Pela grade, você escolhe se entra nela mesma ou na página do dia de cada tarefa.
-- Regras, template padrão e fórmulas são de cada banco.
+## Um banco para as tarefas, outros para listas
+- **Banco das tarefas** (Ajustes › Notion): é UM só e fica ligado à **masterlist** inteira. Toda tarefa do Ponto, de qualquer grade, das rotinas, das recorrentes, vai e volta dele. Não existe mais "ligar uma grade de tarefas a um banco".
+- Na atualização, o Ponto escolheu sozinho o banco que as suas listas mais usavam. Dá para trocar em Ajustes › Notion (“deixar de usar para as tarefas” e escolher outro).
+- **Tarefas das rotinas também**: ligado por padrão; desligue se não quiser as rotinas no Notion.
+- **Enviar sozinho** (padrão) ou só quando você mandar (**Enviar…**: não concluídas, concluídas ou todas; um símbolo; prazo; uma propriedade; só as novas ou atualizar também).
+- **Trazer…**: hoje, esta semana, próximos 7 dias, este mês, entre datas ou tudo. Cada tarefa entra na masterlist com o dia dela (a data do Notion). As sem data, se você pedir, entram sem dia. **Trazer sozinho**: ao abrir o app e a cada 15 minutos.
+- Se a data de uma tarefa mudar no Notion, ela muda de dia no Ponto.
+- **Bancos para listas**: os outros bancos conectados servem para **listas comuns** (ex.: livros que já li). Numa grade do tipo **Lista**, lápis › ⋯ › Notion › escolha o banco. A lista mostra o que está lá, atualiza sozinha ao abrir e o que você escreve nela vai para lá. O banco das tarefas não aparece para listas, e os livros nunca entram na masterlist.
+- Regras, template padrão e fórmulas são de cada banco. Nas fórmulas, {folha}, {caderno} e {grade} são de onde a tarefa nasceu; {data} é o dia dela.
 
 ## Propriedades casadas
 Em cada banco › "Regras, templates e fórmulas" › **Propriedades casadas**: ligue um campo do Ponto (prazo, notas, símbolo, feito, concluída em, criada em, folha, dia, ou uma propriedade sua) a uma coluna do Notion. Mudou aqui, muda lá; ao trazer, vem de lá para cá. Dá para escolher só "ao enviar" ou só "ao trazer".

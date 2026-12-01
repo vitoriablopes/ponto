@@ -190,3 +190,32 @@ Mostra o que vai ser apagado e pede para escrever APAGAR.
 - **Não feitas de dias anteriores**: na página de hoje aparece um aviso quando sobraram tarefas sem fazer nos últimos 30 dias. “Trazer para hoje” move todas; “escolher” deixa marcar quais; “×” esconde o aviso até amanhã. Recorrentes e símbolos que não se marcam (ex.: compromisso) ficam de fora.
 - **Mudar todas de uma vez**: na folha de qualquer tarefa, “Mudar todas desta lista…” (ou lápis › ⋯ da grade › “Mudar todas as tarefas desta lista…”). Escolha uma propriedade (ex.: Arquivo), “Feita” ou “Símbolo”, o valor, e aplique a todas as tarefas que a lista mostra agora (respeita o filtro dela; numa lista “todas as tarefas dos dias”, muda cada tarefa no dia dela). As que estão no Notion são atualizadas lá.
 - **Pop-up do dia** (toque num dia do calendário): agora tem um campo para criar uma tarefa direto naquele dia.
+
+
+## Tarefas: uma masterlist só
+
+- Todas as tarefas moram numa lista só, a **masterlist** (Casa › **Tarefas**, ou o atalho “Tarefas” na barra de baixo). Lá dá para ver tudo, procurar, filtrar (a fazer / feitas / todas), agrupar (por dia, símbolo ou origem), adicionar e **exportar a planilha**. As rotinas ficam numa seção própria, uma dobra por rotina.
+- Cada tarefa tem **Dia** (em que dia aparece no diário) e **Prazo** (até quando precisa ficar pronta).
+- A grade **Tarefas** é só um jeito de olhar para a masterlist. Em lápis › ⋯ › **Quais tarefas**:
+  - **Do dia** (ou dos dias da semana, do mês, do período): as tarefas planejadas para os dias da página, venham de onde vierem.
+  - **Criadas nesta grade**: funciona como uma lista própria (ex.: “Metas do período”, uma folha da faculdade).
+  - **Todas**: a masterlist inteira; recorte com o filtro.
+  Por cima disso valem o filtro, a ordem, as cores e “O que aparece aqui” (tarefas comuns e cada rotina).
+- **Ligar** uma grade de Tarefas a outra agora liga a *visualização* (quais tarefas, filtro, estilo): mudou numa, muda na outra. As tarefas são sempre as mesmas.
+- **Rotinas**: as tarefas de cada ocorrência também estão na masterlist (marcadas com a rotina). A grade de rotina continua mostrando a lista da semana/mês/período, com o dia de cada item.
+- **Recorrentes**: entram na masterlist com o dia delas e aparecem em qualquer grade que olhe para esse dia.
+- **Lista** (comum) é outra coisa: caixinhas, marcadores ou números, só daquela grade, fora da masterlist. Pode espelhar um banco do Notion que não seja o das tarefas (ex.: livros lidos).
+- Na atualização, as tarefas que estavam nas listas das páginas foram para a masterlist sozinhas (com o dia da página onde estavam). Com conta, isso acontece depois da primeira sincronização, para não converter uma cópia velha.
+
+## Arquivo, "a cada…" e Notion em duas páginas
+
+- **Arquivo** é um campo próprio de toda tarefa (folha da tarefa › Arquivo). Arquivadas somem das grades, dos calendários e do aviso de pendentes; ficam na masterlist em **Arquivadas**. No filtro da grade: Arquivadas › Esconder / Mostrar também / Só as arquivadas. “Mudar todas…” já abre em Arquivo, e a masterlist tem **Arquivar as feitas**. Se você tinha uma propriedade chamada “Arquivo”, ela virou este campo (com filtros e a ligação ao Notion). No Notion, uma coluna de caixinha chamada “Arquivo” casa sozinha.
+- **Quando acontece › A cada…** (recorrentes, rotinas e modelos): a cada N dias, semanas, meses ou anos, com atalhos (dia sim, dia não; a cada 15 dias; a cada 2 semanas; a cada 3 ou 6 meses; todo dia útil…).
+  - Dias: corridos ou só dias úteis.
+  - Semanas: um ou vários dias da semana.
+  - Meses: o dia do início, dias escolhidos (inclusive o último), nª [dia] da semana (ex.: 2ª terça, última sexta) ou dia útil (1º, 2º, 3º, 5º, penúltimo, último); mês sem o dia (ex.: 31): usa o último ou pula.
+  - Anos: a data do início ou nª [dia] de um mês (ex.: 2º domingo de maio).
+  - Fim de semana: fica, passa para segunda, volta para sexta, dia útil mais perto ou pula.
+  - Começa em; termina nunca, numa data ou depois de X vezes; exceto em datas escolhidas; e “só nestes meses”.
+  - Nas recorrentes: **contar da última vez que foi feita** (ex.: regar 3 dias depois da última rega; a próxima só aparece quando a anterior for feita).
+- **Ajustes › Notion: masterlist de tarefas** liga a masterlist a um banco (uma vez); **Ajustes › Notion: outros bancos** conecta bancos para listas comuns. Listas ligadas ao mesmo banco mostram sempre a mesma coisa (o Notion é mão dupla).

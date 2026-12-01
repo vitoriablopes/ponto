@@ -37,9 +37,16 @@ export const connById = (id) => conns().find((c) => c.id === id);
 /** Conectado: pela conta (OAuth) ou pela chave do conector. */
 export const linked = () => !!(cfg().url && (cfg().token || cfg().key));
 export const ready = () => linked() && conns().length > 0;
-/** Banco de uma grade. Sem banco escolhido, a grade fica só no app. */
+/** O banco das tarefas: UM só, ligado à masterlist inteira. */
+export const tasksConn = () => { const n = cfg(); conns(); const c = n.tasks && connById(n.tasks); return linked() && c ? c : null; };
+export const isTasksConn = (c) => !!c && c.id === cfg().tasks;
+export function setTasksConn(id) { cfg().tasks = id || ''; saveCfg(); emit(); }
+/** Esta tarefa vai sozinha para o Notion? (rotinas: dá para desligar) */
+export const sendsTask = (it) => { const c = tasksConn(); return !!c && cfg().auto !== false && c.auto !== false && !(it?.rot && cfg().rotOut === false); };
+/** Banco de uma grade: Tarefas usam o banco das tarefas; uma lista comum pode usar qualquer OUTRO banco. */
 export function connFor(t) {
-  if (!t || !t.ndb || t.ndb === 'none' || !linked()) return null;
+  if (t?.type === 'tarefas') return tasksConn();
+  if (!t || !t.ndb || t.ndb === 'none' || !linked() || t.ndb === cfg().tasks) return null;
   return connById(t.ndb) || null;
 }
 
@@ -119,6 +126,13 @@ const saveQ = () => { lsSet('nq', queue); emit(); };
 N.failed = lsGet('nqfail', []);
 /** force: envia mesmo se o envio automático estiver desligado (no geral ou nesse banco). */
 export function queueItem(pageId, tileId, itemId, force = false) {
+  if (pageId === 'tarefas') { // masterlist
+    if (!tasksConn()) return;
+    if (!force && !sendsTask(S.tasks.find((x) => x.id === itemId))) return;
+    queue = queue.filter((j) => !(j.k === 'up' && j.item === itemId));
+    queue.push({ k: 'up', pg: 'tarefas', tile: 'all', item: itemId });
+    saveQ(); kick(); return;
+  }
   const t = S.pages[pageId]?.tiles?.find((x) => x.id === tileId);
   if (!force) {
     if (!t?.ndb || t.ndb === 'none') return; // grade só no app
@@ -180,6 +194,11 @@ export function clearFailed() { N.failed = []; lsSet('nqfail', []); emit(); }
 addEventListener('online', () => kick(300));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) kick(100); });
 
+/** Página e grade onde a tarefa nasceu (para {folha}, {caderno}, {grade} e as regras). */
+function homeOf(it) {
+  const [pid, tid] = String(it?.home || '').split('|'), p = pid && S.pages[pid];
+  return p && p.tiles ? { p, t: p.tiles.find((x) => x.id === tid) || null } : { p: null, t: null };
+}
 function findItem(pg, tileId, itemId) {
   const p = S.pages[pg];
   if (!p) return null;
@@ -211,7 +230,7 @@ const addD = (s, n) => { const [y, m, d] = s.slice(0, 10).split('-').map(Number)
 export const FIELDS = [
   ['texto', 'Texto da tarefa'], ['simbolo', 'Nome do símbolo'], ['feito', '"sim" ou "não"'], ['data', 'Dia da página (aaaa-mm-dd)'],
   ['prazo', 'Data da tarefa'], ['criada', 'Criada em'], ['concluida', 'Concluída em'], ['notas', 'Notas'], ['folha', 'Folha ou página'],
-  ['caderno', 'Caderno'], ['grade', 'Título da grade'], ['hoje', 'Data de hoje'],
+  ['caderno', 'Caderno'], ['grade', 'Título da grade'], ['hoje', 'Data de hoje'], ['arquivo', '"sim" se arquivada'],
 ];
 /** Propriedades do Ponto pelo nome (para {prop:Prazo}, como no Notion). */
 export const PROPS_PONTO = [['Texto', 'texto', 'texto'], ['Símbolo', 'simbolo', 'texto'], ['Concluída', 'feito', 'sim/não'], ['Data', 'prazo', 'data'], ['Concluída em', 'concluida', 'data'], ['Criada em', 'criada', 'data'], ['Dia', 'data', 'data'], ['Notas', 'notas', 'texto'], ['Folha', 'folha', 'texto'], ['Caderno', 'caderno', 'texto'], ['Grade', 'grade', 'texto'], ['Hoje', 'hoje', 'data']];
@@ -230,7 +249,7 @@ function fieldVal(name, arg, it, p, t) {
   }
   if (k === 'notion') return it.np?.[Object.keys(it.np || {}).find((x) => norm(x) === norm(arg))] ?? '';
   return {
-    texto: it.text, simbolo: cat?.name || '', feito: it.done ? 'sim' : 'não', data: p?.kind === 'd' ? p.key : '', prazo: it.due || '',
+    texto: it.text, simbolo: cat?.name || '', feito: it.done ? 'sim' : 'não', arquivo: it.arq ? 'sim' : 'não', data: it.day || (p?.kind === 'd' ? p.key : ''), prazo: it.due || '',
     criada: it.created || '', concluida: it.doneAt || '', notas: it.notes || '', folha: p?.kind === 'p' ? p.title || '' : sourceName(p),
     caderno: book?.name || '', grade: t?.title || '', hoje: ymdOf(new Date()),
   }[k];
@@ -327,8 +346,9 @@ function props(it, p, t, c) {
   const titleProp = Object.entries(c.schema || {}).find(([, ty]) => ty === 'title')?.[0] || 'Nome';
   const o = { [titleProp]: { title: rt(it.text || '(sem texto)') } };
   put(o, c, 'Feito', 'checkbox', it.done ? 'sim' : 'não');
+  if (c.schema?.Arquivo === 'checkbox') put(o, c, 'Arquivo', 'checkbox', it.arq ? 'sim' : 'não'); // o Arquivo da tarefa ↔ coluna Arquivo
   put(o, c, 'Categoria', 'select', cat?.name || '');
-  put(o, c, 'Data', 'date', p.kind === 'd' ? p.key : '');
+  put(o, c, 'Data', 'date', it.day || (p?.kind === 'd' ? p.key : ''));
   put(o, c, 'Prazo', 'date', it.due || '');
   put(o, c, 'Concluída em', 'date', it.doneAt || '');
   put(o, c, 'Criada em', 'date', it.created || '');
@@ -366,7 +386,7 @@ function props(it, p, t, c) {
 }
 
 // ---------------- Propriedades casadas ----------------
-export const MAP_FIELDS = () => [['done', 'Concluída (símbolo marcado)'], ['due', 'Data'], ['notes', 'Notas'], ['cat', 'Símbolo'], ['doneAt', 'Concluída em'], ['created', 'Criada em'], ['source', 'Folha / página'], ['day', 'Dia da página'],
+export const MAP_FIELDS = () => [['done', 'Concluída (símbolo marcado)'], ['arq', 'Arquivo'], ['due', 'Prazo (ou o dia, se não tiver prazo)'], ['notes', 'Notas'], ['cat', 'Símbolo'], ['doneAt', 'Concluída em'], ['created', 'Criada em'], ['source', 'Folha / página onde nasceu'], ['day', 'Dia (no diário)'],
   ...S.cfg.props.map((pr) => ['p:' + pr.id, pr.name || 'Sem nome'])];
 /** Tipos de coluna do Notion que combinam com cada campo do Ponto. */
 export function compatTypes(f) {
@@ -374,6 +394,7 @@ export function compatTypes(f) {
   if (f === 'notes' || f === 'source') return ['rich_text', 'url'];
   if (f === 'cat') return ['select', 'status', 'multi_select', 'rich_text', 'relation'];
   if (f === 'done') return ['checkbox', 'status', 'select'];
+  if (f === 'arq') return ['checkbox', 'status', 'select'];
   if (f?.startsWith('p:')) {
     const pr = S.cfg.props.find((x) => x.id === f.slice(2));
     return { data: ['date'], numero: ['number'], check: ['checkbox'], relacao: ['relation'], opcao: ['select', 'status', 'multi_select', 'rich_text', 'relation'] }[pr?.type] || ['rich_text', 'url', 'email', 'phone_number', 'select', 'multi_select', 'relation'];
@@ -389,14 +410,15 @@ function mapOut(f, it, p, type, info) {
     const yes = opts.find((o) => /conclu|feit|done|complet|pronto/i.test(o)), no = opts.find((o) => /n[aã]o|to ?do|a fazer|pendente|not started|iniciar/i.test(o));
     return it.done ? yes || 'Concluído' : no || opts[0] || 'Não iniciado';
   }
-  if (f === 'due') return it.due || (p?.kind === 'd' ? p.key : ''); // sem data própria: vale o dia da página onde está
+  if (f === 'due') return it.due || it.day || (p?.kind === 'd' ? p.key : ''); // sem prazo: vale o dia dela
   if (f === 'notes') return it.notes || '';
+  if (f === 'arq') return type === 'checkbox' ? (it.arq ? 'sim' : 'não') : it.arq ? 'Arquivada' : '';
   if (f === 'cat') return S.cfg.cats.find((x) => x.id === it.cat)?.name || '';
   if (f === 'done') return it.done ? 'sim' : 'não';
   if (f === 'doneAt') return it.doneAt || '';
   if (f === 'created') return it.created || '';
   if (f === 'source') return sourceName(p);
-  if (f === 'day') return p.kind === 'd' ? p.key : '';
+  if (f === 'day') return it.day || (p?.kind === 'd' ? p.key : '');
   if (f?.startsWith('p:')) {
     const pid = f.slice(2), pr = S.cfg.props.find((x) => x.id === pid), v = it.props?.[pid];
     if (type === 'relation' && it.relIds?.[pid]?.length) return it.relIds[pid].join(',');
@@ -407,6 +429,8 @@ function mapOut(f, it, p, type, info) {
 function mapIn(f, v, it) {
   const vals = values(v), first = vals[0] || '';
   if (f === 'due') it.due = first.slice(0, 10);
+  else if (f === 'day') it.day = first.slice(0, 10);
+  else if (f === 'arq') it.arq = v?.type === 'checkbox' ? !!v.checkbox : /arquiv/i.test(first);
   else if (f === 'notes') it.notes = first;
   else if (f === 'cat') { const c = S.cfg.cats.find((x) => norm(x.name) === norm(first)); if (c) it.cat = c.id; }
   else if (f === 'done') { it.done = v?.type === 'checkbox' ? !!v.checkbox : /conclu|feit|done|complet/i.test(first); if (!it.done) it.doneAt = ''; }
@@ -426,7 +450,9 @@ export const rules = (c) => (c?.rules || []).map((r) => (r.f ? r : { ...r, f: 'c
 export function condValue(it, f, p, t) {
   if (f === 'cat') return it.cat;
   if (f === 'done') return it.done ? 'sim' : 'não';
+  if (f === 'arq') return it.arq ? 'sim' : 'não';
   if (f === 'due') return it.due || '';
+  if (f === 'day') return it.day || '';
   if (f === 'doneAt') return it.doneAt || '';
   if (f === 'text') return it.text || '';
   if (f === 'notes') return it.notes || '';
@@ -437,8 +463,8 @@ export function condValue(it, f, p, t) {
   return '';
 }
 export const condType = (f) => {
-  if (['due', 'doneAt'].includes(f)) return 'data';
-  if (f === 'done') return 'check';
+  if (['due', 'doneAt', 'day'].includes(f)) return 'data';
+  if (f === 'done' || f === 'arq') return 'check';
   if (f === 'cat') return 'cat';
   if (f?.startsWith('p:')) return S.cfg.props.find((x) => x.id === f.slice(2))?.type || 'texto';
   return 'texto';
@@ -470,6 +496,7 @@ function appMatch1(it, r, p, t) {
   }
   if (r.f === 'cat') return it.cat === r.av;
   if (r.f === 'done') return !!it.done === truthy(r.av);
+  if (r.f === 'arq') return !!it.arq === truthy(r.av);
   if (r.f === 'caderno') { const b = p && S.cfg.books.find((x) => x.sheets.includes(p.id)); return norm(b?.name) === norm(r.av); }
   if (r.f === 'folha') return norm(p?.kind === 'p' ? p.title : sourceName(p)) === norm(r.av) || ({ d: 'dia', w: 'semana', m: 'mês' }[p?.kind] === norm(r.av));
   if (r.f === 'grade') return norm(t?.title) === norm(r.av);
@@ -482,6 +509,7 @@ function appMatch1(it, r, p, t) {
 function applyIn(it, r) {
   if (r.f === 'cat') { if (S.cfg.cats.some((c) => c.id === r.av)) it.cat = r.av; }
   else if (r.f === 'done') { it.done = truthy(r.av); if (!it.done) it.doneAt = ''; }
+  else if (r.f === 'arq') it.arq = truthy(r.av);
   else if (r.f?.startsWith('p:')) { const pr = S.cfg.props.find((x) => x.id === r.f.slice(2)); (it.props ||= {})[r.f.slice(2)] = pr?.type === 'check' ? truthy(r.av) : r.av; }
 }
 function templateFor(it, p, t, c) {
@@ -551,7 +579,7 @@ export async function loadSchema(c, addMissing = true) {
   const id = await ds(c);
   const d = await call('GET', '/v1/data_sources/' + id);
   const have = Object.fromEntries(Object.entries(d.properties || {}).map(([k, v]) => [k, v.type]));
-  if (addMissing) {
+  if (addMissing && isTasksConn(c)) {
     const missing = Object.fromEntries(Object.entries(ONLY_ID()).filter(([k]) => !have[k]));
     if (Object.keys(missing).length) {
       const r = await call('PATCH', '/v1/data_sources/' + id, { properties: missing });
@@ -587,14 +615,15 @@ async function doJob(j) {
     const q = await call('POST', `/v1/data_sources/${id}/query`, { filter: { property: 'ID Ponto', rich_text: { equals: f.it.id } }, page_size: 1 });
     nid = q.results?.[0]?.id;
   }
-  const body = { properties: await resolveRelations(props(f.it, f.p, f.t, c), c) };
+  const H = f.p.kind === 'tk' ? homeOf(f.it) : f;
+  const body = { properties: await resolveRelations(props(f.it, H.p, H.t, c), c) };
   if (nid) await call('PATCH', '/v1/pages/' + nid, body);
   else {
-    const tpl = templateFor(f.it, f.p, f.t, c);
+    const tpl = templateFor(f.it, H.p, H.t, c);
     nid = (await call('POST', '/v1/pages', { parent: { type: 'data_source_id', data_source_id: id }, ...body, ...(tpl ? { template: tpl } : {}) })).id;
   }
   const again = findItem(j.pg, j.tile, j.item);
-  if (again && (again.it.nid !== nid || again.it.ndb !== c.id)) { again.it.nid = nid; again.it.ndb = c.id; savePage(again.p); }
+  if (again && (again.it.nid !== nid || again.it.ndb !== c.id)) { again.it.nid = nid; again.it.ndb = c.id; again.it.nd = again.it.day || ''; savePage(again.p); }
 }
 
 // ---------------- Conectar bancos ----------------
@@ -624,13 +653,17 @@ export async function addDatabase(link) {
 }
 export function removeConn(id) {
   const n = cfg();
+  if (n.tasks === id) n.tasks = '';
   n.dbs = conns().filter((c) => c.id !== id);
   if (n.def === id) n.def = n.dbs[0]?.id || '';
   saveCfg(); emit();
 }
 
 /** Envia de novo todos os itens das listas (de um banco, ou de todos). */
+/** Envia de novo todas as tarefas (banco das tarefas) ou os itens das listas ligadas a um banco. */
 export function queueEverything(connId) {
+  const tc = tasksConn();
+  if (tc && (!connId || connId === tc.id)) for (const it of S.tasks) if (sendsTask(it)) queueItem('tarefas', 'all', it.id);
   for (const p of Object.values(S.pages)) {
     if (p.del || !p.tiles) continue;
     for (const t of p.tiles) {
@@ -766,12 +799,12 @@ export async function pull(c, start, end, dest, conds, opt = {}) {
   // títulos das páginas relacionadas, para trazer o nome em vez do código
   const relProps = new Set([...(c.map || []).filter((m) => m.dir !== 'out').map((m) => m.prop), ...rules(c).filter((r) => r.dir !== 'out').map((r) => r.prop)].filter((k) => c.info?.[k]?.type === 'relation'));
   if (!opt.dry) for (const k of relProps) { try { await relPages(c, k); } catch (e) { console.warn(e); } }
-  const known = new Map();
-  for (const p of Object.values(S.pages)) for (const t of p.tiles || []) for (const it of t.items || []) {
-    if (it.nid) known.set(it.nid.replace(/-/g, ''), { p, it });
-    known.set('pid:' + it.id, { p, it });
-  }
-  let added = 0, updated = 0, undated = 0;
+  const known = new Map(), TPg = S.pages.tarefas;
+  const know = (p, it) => { if (it.nid) known.set(it.nid.replace(/-/g, ''), { p, it }); known.set('pid:' + it.id, { p, it }); };
+  if (dest.tasks) for (const it of S.tasks) know(TPg, it); // banco das tarefas: casa com a masterlist
+  else if (dest.tile) for (const it of dest.tile.items || []) know(dest.page, it); // lista comum: só com os itens dela
+  let added = 0, updated = 0, undated = 0, removed = 0;
+  const seenN = new Set();
   const dayPages = new Map(), preview = [];
   const touched = new Set();
   for (const r of results) {
@@ -783,22 +816,31 @@ export async function pull(c, start, end, dest, conds, opt = {}) {
     else if (P['Status']?.type === 'status') fixed.done = /conclu|feit|done|complete/i.test(P['Status'].status?.name || '');
     if (!dueMapped && P['Prazo']?.type === 'date') fixed.due = (P['Prazo'].date?.start || '').slice(0, 10);
     if (P['Notas'] && ['rich_text', 'title'].includes(P['Notas'].type)) fixed.notes = pt(P['Notas']);
+    if (P['Arquivo']?.type === 'checkbox' && dest.tasks) fixed.arq = !!P['Arquivo'].checkbox;
     const day = firstDate(P, useDates);
     const done = !!fixed.done, due = fixed.due || '', notes = fixed.notes || '';
     const ref = known.get(r.id.replace(/-/g, '')) || (P['ID Ponto'] ? known.get('pid:' + pt(P['ID Ponto'])) : null);
     if (opt.dry) { if (ref) updated++; else { added++; if (!day) undated++; } if (preview.length < 60) preview.push({ text, day, isNew: !ref, done, cat: fromNotion(P, { cat: '', props: {} }, c).cat }); continue; } // só contar, sem mudar nada
+    seenN.add(r.id.replace(/-/g, ''));
     if (ref) {
       const it = ref.it, before = JSON.stringify(it);
       Object.assign(it, { text, ...fixed, nid: r.id, ndb: c.id });
+      if (dest.tasks && day !== (it.nd ?? it.day ?? '')) { if (day || it.nd) { if (it.due && it.due === it.day) it.due = day; it.day = day; } it.nd = day; } // a data mudou no Notion: a tarefa muda de dia
       if ('done' in fixed && !fixed.done) it.doneAt = '';
       fromNotion(P, it, c);
       if (JSON.stringify(it) !== before) { touched.add(ref.p); updated++; }
       continue;
     }
     const doneAt = (P['Concluída em']?.date?.start || '').slice(0, 10);
-    const it = fromNotion(P, { id: uid(), text, cat: '', done, doneAt: done ? doneAt : '', due, notes, created: (r.created_time || '').slice(0, 10), nid: r.id, ndb: c.id, props: {} }, c);
+    const it = fromNotion(P, { id: uid(), text, cat: '', arq: !!fixed.arq, done, doneAt: done ? doneAt : '', due, notes, created: (r.created_time || '').slice(0, 10), nid: r.id, ndb: c.id, props: {} }, c);
     if (!it.due && dueMapped) it.due = day; // ainda sem data ligada: usa a do dia
     let p, t;
+    if (dest.tasks) { // masterlist: entra com o dia dela (ou sem dia)
+      if (!day && !opt.undated) { undated++; continue; }
+      if (!day) undated++;
+      it.day = it.day || day; it.nd = day; it.b = it.created || ymdOf(new Date()); it.b = it.b.slice(0, 7); it.o = Date.now() + added;
+      S.tasks.push(it); touched.add(TPg); added++; continue;
+    }
     if (dest.tile) { p = dest.page; t = dest.tile; }
     else {
       if (!day && !opt.undated) { undated++; continue; }
@@ -811,8 +853,13 @@ export async function pull(c, start, end, dest, conds, opt = {}) {
     t.items.push(it);
     touched.add(p); added++;
   }
+  if (opt.mirror && dest.tile && !opt.dry) { // lista espelhada: o que saiu do Notion sai da lista
+    const before = dest.tile.items.length;
+    dest.tile.items = dest.tile.items.filter((it) => !(it.ndb === c.id && it.nid && !seenN.has(it.nid.replace(/-/g, ''))));
+    removed = before - dest.tile.items.length; if (removed) touched.add(dest.page);
+  }
   touched.forEach((p) => { delete p.virtual; savePage(p); });
   if (opt.dry) return { added, updated, total: results.length, undated, dry: true, preview, dateCol: useDates[0] || '' };
-  return { added, updated, total: results.length, undated, dateCols: useDates };
+  return { added, updated, removed, total: results.length, undated, dateCols: useDates };
 }
 export { clone };

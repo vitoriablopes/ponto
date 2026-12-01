@@ -544,17 +544,17 @@ svg[fill="none"] { fill: none; }
 .cv-label.cracha.cv-circulo > .cv-top { min-height: 40%; padding-top: 12%; }
 
 /* botão + das listas */
-.ty-lista { padding-bottom: 12px; }
-.ty-lista:not(.adding) .add, .ty-lista:not(.adding) .slash { display: none; }
-.ty-lista .items:empty + .add + .slash + .plus { position: static; margin: 2px 0 0 auto; display: grid; }
+:is(.ty-lista, .ty-tarefas) { padding-bottom: 12px; }
+:is(.ty-lista, .ty-tarefas):not(.adding) .add, :is(.ty-lista, .ty-tarefas):not(.adding) .slash { display: none; }
+:is(.ty-lista, .ty-tarefas) .items:empty + .add + .slash + .plus { position: static; margin: 2px 0 0 auto; display: grid; }
 .plus {
   position: absolute; right: 8px; bottom: 6px; width: 32px; height: 32px; border-radius: 50%;
   display: grid; place-items: center; font-size: 21px; font-weight: 300; line-height: 1; color: var(--muted); background: var(--paper);
 }
 .plus:hover, .plus:active { color: var(--ink); background: var(--hi); }
-.ty-lista.adding .plus { display: none; }
-.ty-lista .items { padding-bottom: 18px; }
-.ty-lista .items:empty { padding-bottom: 0; }
+:is(.ty-lista, .ty-tarefas).adding .plus { display: none; }
+:is(.ty-lista, .ty-tarefas) .items { padding-bottom: 18px; }
+:is(.ty-lista, .ty-tarefas) .items:empty { padding-bottom: 0; }
 .tile.ed .plus { display: none; }
 .tile.ed .add { display: flex !important; }
 /* caber na tela */
@@ -955,7 +955,7 @@ details.erm[open] > summary::before { transform: rotate(90deg); }
 .grid.land .tt.serif.ts-m { font-size: 16px; } .grid.land .tt.serif.ts-g { font-size: 20px; }
 .grid.land .it .sym, .grid.land .sym { min-height: 26px; }
 .grid.land .it .tx { padding-top: 3px; padding-bottom: 3px; }
-.ty-lista.adding .items { padding-bottom: 0; }
+:is(.ty-lista, .ty-tarefas).adding .items { padding-bottom: 0; }
 .mapst { font-size: 13.5px; margin: 2px 0 6px; color: var(--muted); }
 .mapst b { font-weight: 500; color: var(--ink); }
 .mapst .warn { color: var(--red); }
@@ -1094,3 +1094,22 @@ mark { background: color-mix(in srgb, var(--ink) 14%, transparent); color: inher
 .pendrow[aria-pressed="true"] .ck2 { background: var(--ink); border-color: var(--ink); color: var(--paper); }
 .dsadd { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
 .dsadd input { flex: 1; min-width: 0; }
+/* masterlist */
+.mlnew { display: flex; gap: 8px; align-items: center; margin: 10px 0 8px; }
+.mlnew input:first-child { flex: 1; min-width: 0; }
+.mlnew input[type="date"] { flex: none; width: 138px; }
+.mlbar { display: flex; flex-direction: column; gap: 8px; margin-bottom: 4px; }
+.mlbar input[type="search"] { width: 100%; }
+#view > .lab.late, .lab.late { color: #b43a2e; }
+.lab small { color: var(--muted); font-size: 11px; margin-left: 2px; }
+ul.items.ml { margin-bottom: 6px; }
+.nmark { font-size: 10px; border: 1px solid var(--line); border-radius: 4px; padding: 0 3px; line-height: 1.4; }
+.quick a small { font-size: 11px; color: var(--muted); margin-left: 3px; }
+.mlfoot { margin-top: 16px; }
+.pdhelp { margin-top: -4px; font-size: 12.5px; }
+/* a cada N … */
+.cadabox .cadarow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.cadabox .cadarow input[type="number"] { width: 64px; flex: none; text-align: center; }
+.cadabox .cadarow input[type="date"] { flex: 1; min-width: 150px; }
+.cadabox .cadapre button { font-size: 12.5px; padding: 5px 10px; }
+.cadabox .cadarow .seg { flex: 1 1 200px; width: auto; margin: 0; }
