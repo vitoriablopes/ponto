@@ -62,6 +62,7 @@ function route(hash = location.hash) {
   else if (a === 'casa' || a === 'cadernos') r = { view: 'casa' };
   else if (a === 'c') r = S.cfg.books.some((x) => x.id === b) ? { view: 'caderno', key: b } : { view: 'casa' };
   else if (a === 'ajustes') r = { view: 'ajustes', sub: b || '' };
+  else if (a === 'busca') r = { view: 'busca' };
   else r = { view: 'page', kind: 'd', key: today() };
   r.tab = { d: 'dia', w: 'semana', m: 'mes', y: 'mes', p: 'casa', t: 'ajustes', x: 'ajustes', r: 'casa' }[r.kind] || { casa: 'casa', caderno: 'casa', ajustes: 'ajustes' }[r.view];
   return r;
@@ -350,7 +351,7 @@ function nextOccs(o, from = today(), n = 1, lim = 800) {
 }
 /** Lista do dia onde entram as recorrentes (a marcada para isso, ou a primeira lista própria). */
 function dayList(p) {
-  let t = p.tiles.find((x) => x.type === 'lista' && x.rot === true && !x.link) || p.tiles.find((x) => x.type === 'lista' && !x.link && x.rot !== false && !x.rtid);
+  let t = p.tiles.find((x) => x.type === 'lista' && x.rot === true && !x.link && !x.from) || p.tiles.find((x) => x.type === 'lista' && !x.link && x.rot !== false && !x.rtid && !x.from);
   if (!t) { t = tile('lista', { title: 'Tarefas', showTitle: false }); p.tiles.unshift(t); }
   return t;
 }
@@ -566,15 +567,58 @@ function src(t) {
   return st && !st.link ? { p, t: st } : null;
 }
 const tgt = (p, t) => src(t) || { p, t };
-function dayItems(key) {
-  const p = S.pages['d-' + key];
-  if (!p || p.del) return [];
+/** Dias que a página cobre (dia, semana, mês, ano, período; folha = a semana de hoje). */
+function pageDays(p) {
+  let a, b;
+  if (p.kind === 'd') a = b = p.key;
+  else if (p.kind === 'w') { a = p.key; b = ymd(addDays(parse(p.key), 6)); }
+  else if (p.kind === 'm') { a = p.key + '-01'; b = ymd(new Date(+p.key.slice(0, 4), +p.key.slice(5, 7), 0, 12)); }
+  else if (p.kind === 'y') { a = p.key + '-01-01'; b = p.key + '-12-31'; }
+  else if (p.kind === 'r') { const P = pOf(p).P; if (P) { a = P.start; b = P.end; } }
+  if (!a) { const ws = weekStartOf(parse(today())); a = ymd(ws); b = ymd(addDays(ws, 6)); }
+  const out = []; for (let d = parse(a); ymd(d) <= b && out.length < 400; d = addDays(d, 1)) out.push(ymd(d));
+  return out;
+}
+/** "Todas as tarefas dos dias": as tarefas de todas as listas das páginas dos dias (inclusive as vindas do Notion). */
+function gatherDays(p, v) {
+  const out = [], days = pageDays(p), inst = new Map();
+  for (const k of days) {
+    const dp = S.pages['d-' + k];
+    if (dp && !dp.del && srcLists(v)) for (const t of dp.tiles) if (t.type === 'lista' && !t.link && !t.rtid && !t.from) for (const it of t.items || []) out.push({ ...it, _src: dp.id + '|' + t.id, _day: k });
+    if (anyRot(v)) for (const r of (S.cfg.rotinas || []).filter((x) => x.v === 2 && rotOk(v, x.id) && whenMatch(x, k))) { const gk = rtGroup(r, k); if (k >= today() && !S.pages[rtId(r, gk)]) ensureInst(r, gk, k); const ip = S.pages[rtId(r, gk)]; if (ip && !ip.del) inst.set(ip.id, ip); }
+  }
+  // rotinas: as com dia entram no dia delas; as sem dia entram sem data (aparecem se o filtro da lista deixar)
+  const a = days[0], b = days.at(-1);
+  for (const ip of inst.values()) for (const it of ip.tiles[0]?.items || []) if (!it.due || (it.due >= a && it.due <= b)) out.push({ ...it, _src: ip.id + '|' + ip.tiles[0].id, _day: it.due || '' , _rot: true });
+  return out;
+}
+/** O que aparece numa visualização: tarefas das listas (padrão: sim) e das rotinas (padrão: não; todas ou só algumas). */
+const srcLists = (v) => v?.srcLists !== false;
+// cada rotina se escolhe à parte (srcRotIds); "srcRot" sem lista é o formato antigo = todas
+const rotOk = (v, rid) => !!v && ((v.srcRotIds || []).includes(rid) || (!!v.srcRot && !v.srcRotIds?.length));
+const anyRot = (v) => !!v && ((v.srcRotIds || []).length > 0 || !!v.srcRot);
+/** Tarefas de rotina com dia próprio igual a key (as sem dia não aparecem em dia nenhum). */
+function rotItemsOn(key, v) {
   const out = [];
-  for (const t of p.tiles) if (t.type === 'lista') for (const it of t.items) out.push({ t, it });
+  if (!anyRot(v)) return out;
+  for (const r of (S.cfg.rotinas || []).filter((x) => x.v === 2 && rotOk(v, x.id))) {
+    let inst = S.pages[rtId(r, rtGroup(r, key))];
+    if ((!inst || inst.del) && key >= today() && whenMatch(r, key)) { ensureInst(r, rtGroup(r, key), key); inst = S.pages[rtId(r, rtGroup(r, key))]; } // de hoje em diante a lista da rotina já existe
+    if (!inst || inst.del) continue;
+    const t = inst.tiles[0];
+    for (const it of t?.items || []) if (it.due === key) out.push({ p: inst, t, it, rot: true });
+  }
+  return out;
+}
+function dayItems(key, v) {
+  const p = S.pages['d-' + key];
+  const out = [];
+  if (p && !p.del && srcLists(v)) for (const t of p.tiles) if (t.type === 'lista' && !t.from && !t.link) for (const it of t.items || []) out.push({ p, t, it });
+  out.push(...rotItemsOn(key, v));
   return out;
 }
 function listTileOf(p) {
-  let t = p.tiles.find((x) => x.type === 'lista');
+  let t = p.tiles.find((x) => x.type === 'lista' && !x.link && !x.from && !x.rtid);
   if (!t) { t = tile('lista', { title: 'Tarefas', showTitle: false }); p.tiles.unshift(t); }
   return t;
 }
@@ -629,14 +673,17 @@ async function avisosClick(d) {
   render();
 }
 /** Tarefas de um dia: as da página do dia e as de qualquer outra página com data (prazo) nesse dia. */
-function dayTasks(k) {
+function dayTasks(k, v) {
   const out = [], seen = new Set();
-  const own = S.pages['d-' + k];
-  if (own && !own.del) for (const t of own.tiles) if (t.type === 'lista' && !t.link) for (const it of t.items) { seen.add(it.id); out.push({ p: own, t, it }); }
-  for (const p of Object.values(S.pages)) {
-    if (!p || p.del || p.id === 'd-' + k || !p.tiles) continue;
-    for (const t of p.tiles) if (t.type === 'lista' && !t.link) for (const it of t.items || []) if (it.due === k && !seen.has(it.id)) { seen.add(it.id); out.push({ p, t, it }); }
+  if (srcLists(v)) {
+    const own = S.pages['d-' + k];
+    if (own && !own.del) for (const t of own.tiles) if (t.type === 'lista' && !t.link && !t.from) for (const it of t.items || []) { seen.add(it.id); out.push({ p: own, t, it }); }
+    for (const p of Object.values(S.pages)) {
+      if (!p || p.del || p.id === 'd-' + k || !p.tiles || p.kind === 'rt') continue; // rotinas só quando a visualização pede
+      for (const t of p.tiles) if (t.type === 'lista' && !t.link && !t.from) for (const it of t.items || []) if (it.due === k && !seen.has(it.id)) { seen.add(it.id); out.push({ p, t, it }); }
+    }
   }
+  for (const x of rotItemsOn(k, v)) if (!seen.has(x.it.id)) { seen.add(x.it.id); out.push(x); }
   return out;
 }
 /** Toque num dia do calendário: eventos do Google + tarefas do Ponto + ir para o dia. */
@@ -646,13 +693,13 @@ function daySheet(k, tile) {
   const d = parse(k);
   const tm = (x) => (x.allDay ? 'dia todo' : x.start.slice(11, 16) + (x.end ? '–' + x.end.slice(11, 16) : ''));
   const draw = () => {
-    const its = dayTasks(k).filter(({ it }) => inCalT(tile, it));
+    const its = dayTasks(k, tile).filter(({ it, rot }) => inCalT(tile, it, cur, rot));
     const cs = (it) => crOf(tile, it, cur);
     return `<div class="shh"><h3>${cap(DIAS[d.getDay()])}, ${d.getDate()} de ${MESES[d.getMonth()]}</h3><button class="lk" data-close>fechar</button></div>
     <button class="btn prim wide" data-dsgo>Ir para o dia</button>
     ${GC.linked() ? `<p class="lab">Agenda</p>${(evs || []).map((x, i) => `<button class="evrow" data-ev="${i}"><i class="gdot" style="background:${esc(x.colorId ? GC.COLORS[x.colorId] : GC.calOf(x.cal)?.color || '#888')}"></i><span class="evt">${esc(tm(x))}</span><span class="evn">${esc(x.title)}</span></button>`).join('') || (loading ? '' : '<p class="muted">Nenhum evento.</p>')}${loading ? '<p class="muted">Buscando eventos…</p>' : ''}${err ? `<p class="muted danger">${esc(err)}</p>` : ''}
       <button class="lk" data-evnew>+ evento</button>` : '<p class="muted">Conecte o Google Agenda em Ajustes para ver eventos aqui.</p>'}
-    <p class="lab">Tarefas</p>${its.length ? `<ul class="items dsl">${its.map(({ t, it, p: pg }) => { const c = catOf(it.cat); return `<li class="${it.done ? 'done' : ''}${it.done && c.strike ? ' strike' : ''}"><button class="sym" data-dstog="${pg.id}|${t.id}|${it.id}" aria-label="Concluir ${esc(it.text)}">${svg(c.shape, crSym(cs(it), c.color), filledOf(it), 18)}</button><span class="tx" style="${crText(cs(it))}">${esc(it.text)}${pg.id !== 'd-' + k ? `<small class="muted"> · ${esc(pageName(pg))}</small>` : ''}</span></li>`; }).join('')}</ul>` : '<p class="muted">Nenhuma tarefa neste dia.</p>'}`;
+    <p class="lab">Tarefas</p><div class="dsadd"><input data-dsnew placeholder="Nova tarefa neste dia" aria-label="Nova tarefa neste dia" enterkeyhint="done"><button class="chipb" data-dsaddb>adicionar</button></div>${its.length ? `<ul class="items dsl">${its.map(({ t, it, p: pg }) => { const c = catOf(it.cat); return `<li class="${it.done ? 'done' : ''}${it.done && c.strike ? ' strike' : ''}"><button class="sym" data-dstog="${pg.id}|${t.id}|${it.id}" aria-label="Concluir ${esc(it.text)}">${svg(c.shape, crSym(cs(it), c.color), filledOf(it), 18)}</button><span class="tx" style="${crText(cs(it))}">${esc(it.text)}${pg.id !== 'd-' + k ? `<small class="muted"> · ${esc(pageName(pg))}</small>` : ''}</span></li>`; }).join('')}</ul>` : '<p class="muted">Nenhuma tarefa neste dia.</p>'}`;
   };
   const load = (redraw) => { if (!GC.linked()) return; loading = true; GC.eventsOf(k, showCals).then((x) => { evs = x.filter((e) => showCals.includes(e.cal)); err = ''; }).catch((e2) => { err = e2.message; }).finally(() => { loading = false; if (SHEET) redraw(); }); };
   openSheet(draw, {
@@ -660,12 +707,19 @@ function daySheet(k, tile) {
       const b = e.target.closest('button'); if (!b) return;
       const dd = b.dataset;
       if ('dsgo' in dd) { closeSheet(); go('dia/' + k); }
+      else if ('dsaddb' in dd) addHere(redraw);
       else if (dd.ev != null) eventSheet(k, evs[+dd.ev], () => daySheet(k));
       else if ('evnew' in dd) eventSheet(k, null, () => daySheet(k));
       else if (dd.dstog) { const [pid, tid, iid] = dd.dstog.split('|'); const p = S.pages[pid] || getPage('d', k), t = findTile(p, tid), it = t?.items.find((x) => x.id === iid); if (it && !catOf(it.cat).fix) { it.done = !it.done; it.doneAt = it.done ? today() : ''; commit(p); NT.queueItem(p.id, t.id, it.id); redraw(); } }
     },
+    change(e, redraw) { if ('dsnew' in e.target.dataset) addHere(redraw); },
     close() { render(); },
   });
+  function addHere(redraw) {
+    const inp = SHEET?.bg.querySelector('[data-dsnew]'), tx = inp?.value.trim(); if (!tx) return;
+    const dp = getPage('d', k); addItem(dp, dayList(dp), tx, S.cfg.cats[0]?.id);
+    redraw(); setTimeout(() => SHEET?.bg.querySelector('[data-dsnew]')?.focus(), 30);
+  }
   load(() => { if (SHEET) { const sh = SHEET.bg.querySelector('.sheet'); sh.innerHTML = draw(); } });
 }
 function eventSheet(k, ev, back, opts = {}) {
@@ -812,6 +866,44 @@ function removeItem(p, t, it) {
   if (it.nid && notionOk(p)) NT.queueArchive(it.nid);
   toast('Apagado', 'desfazer', () => { it.nid = ''; t.items.splice(i, 0, it); commit(p); if (notionOk(p)) NT.queueItem(p.id, t.id, it.id); render(); });
 }
+/** Tarefas não feitas dos últimos 30 dias (sem recorrentes, que se renovam, e sem compromissos, que não se marcam). */
+function pendingPast() {
+  const td = today(), out = [];
+  for (let i = 1; i <= 30; i++) {
+    const k = ymd(addDays(parse(td), -i)), p = S.pages['d-' + k];
+    if (!p || p.del) continue;
+    for (const t of p.tiles) if (t.type === 'lista' && !t.link && !t.from && !t.rtid) for (const it of t.items || []) if (!it.done && !it.rec && !catOf(it.cat).fix) out.push({ p, t, it, k });
+  }
+  return out;
+}
+function bringToToday(list) {
+  const tp = getPage('d', today()), tt = listTileOf(tp), touched = new Set([tp]);
+  for (const { p, t, it } of list) { const i = t.items.indexOf(it); if (i < 0) continue; t.items.splice(i, 1); touched.add(p); tt.items.push(it); }
+  touched.forEach((p) => commit(p));
+  for (const { it } of list) NT.queueItem(tp.id, tt.id, it.id);
+}
+function pendSheet() {
+  const all = pendingPast(), sel = new Set(all.map((x) => x.it.id));
+  const draw = () => {
+    const byDay = new Map(); for (const x of all) (byDay.get(x.k) || byDay.set(x.k, []).get(x.k)).push(x);
+    return `<div class="shh"><h3>Não feitas de dias anteriores</h3><button class="lk" data-close>fechar</button></div>
+      ${[...byDay].map(([k, xs]) => { const d = parse(k); return `<p class="lab">${cap(DIAS[d.getDay()])}, ${fmtShort(k)}</p>${xs.map(({ it }) => { const c = catOf(it.cat); return `<button class="pendrow" data-pendt="${it.id}" aria-pressed="${sel.has(it.id)}"><span class="ck2">${sel.has(it.id) ? '✓' : ''}</span><span class="sym">${svg(c.shape, c.color, false, 16)}</span><span class="grow">${esc(it.text)}</span></button>`; }).join('')}`; }).join('')}
+      <button class="btn prim wide" data-pendgo${sel.size ? '' : ' disabled'}>Trazer ${sel.size} para hoje</button>
+      <p class="muted">As que você não trouxer continuam no dia delas.</p>`;
+  };
+  openSheet(draw, { click(e, redraw) {
+    const d = e.target.closest('button')?.dataset; if (!d) return;
+    if (d.pendt) { sel.has(d.pendt) ? sel.delete(d.pendt) : sel.add(d.pendt); redraw(); }
+    else if ('pendgo' in d) { bringToToday(all.filter((x) => sel.has(x.it.id))); closeSheet(); toast(`${sel.size} ${sel.size === 1 ? 'trazida' : 'trazidas'} para hoje`); render(); }
+  } });
+}
+function pendBanner(p) {
+  if (p.kind !== 'd' || p.key !== today() || editing) return '';
+  try { if (localStorage.getItem('ponto:pendok') === today()) return ''; } catch (e) {}
+  const n = pendingPast().length;
+  if (!n) return '';
+  return `<div class="pend"><span class="grow">${n} ${n === 1 ? 'tarefa não feita' : 'tarefas não feitas'} de dias anteriores</span><button class="lk" data-pendpick>escolher</button><button class="chipb" data-pendall>Trazer para hoje</button><button class="ib sm" data-pendno aria-label="Deixar onde estão">×</button></div>`;
+}
 function migrate(p, t, it) {
   const next = ymd(addDays(parse(p.key), 1));
   t.items.splice(t.items.indexOf(it), 1); commit(p);
@@ -827,6 +919,7 @@ function migrate(p, t, it) {
 const BAR_ICONS = {
   casa: '<path d="M4.5 10.5 12 4.5l7.5 6V19a.5.5 0 0 1-.5.5h-4.5v-5h-5v5H5a.5.5 0 0 1-.5-.5Z"/>',
   ajustes: '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
+  busca: '<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4.5 4.5"/>',
   dia: '<circle cx="12" cy="12" r="3.8"/><path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6 18 18M6 18l1.4-1.4M16.6 7.4 18 6"/>',
   semana: '<rect x="4" y="5.5" width="16" height="13" rx="2"/><path d="M4 9.5h16M8 9.5v9M12 9.5v9M16 9.5v9"/>',
   mes: '<rect x="4" y="5.5" width="16" height="14" rx="2"/><path d="M4 9.5h16M8 3.5v4M16 3.5v4"/><path d="M8 13h.01M12 13h.01M16 13h.01M8 16.5h.01M12 16.5h.01" stroke-width="2.2"/>',
@@ -842,12 +935,13 @@ function barInfo(k) {
   if (k.startsWith('f:')) { const p = S.pages[k.slice(2)]; return p && !p.del ? { href: '#f/' + p.id, label: p.title || 'Folha', icon: 'folha' } : null; }
   if (k.startsWith('r:')) { const L = plist(k.slice(2)); return L ? { href: '#periodo/' + L.id, label: L.name || 'Período', icon: 'ano' } : null; }
   if (k.startsWith('c:')) { const b = S.cfg.books.find((x) => x.id === k.slice(2)); return b ? { href: '#c/' + b.id, label: b.name, icon: 'caderno' } : null; }
-  return { casa: { href: '#casa', label: 'Casa', icon: 'casa' }, dia: { href: '#dia', label: 'Dia', icon: 'dia' }, semana: { href: '#semana', label: 'Semana', icon: 'semana' }, mes: { href: '#mes', label: 'Mês', icon: 'mes' }, ano: { href: '#ano', label: 'Ano', icon: 'ano' }, ajustes: { href: '#ajustes', label: 'Ajustes', icon: 'ajustes' } }[k] || null;
+  return { casa: { href: '#casa', label: 'Casa', icon: 'casa' }, dia: { href: '#dia', label: 'Dia', icon: 'dia' }, semana: { href: '#semana', label: 'Semana', icon: 'semana' }, mes: { href: '#mes', label: 'Mês', icon: 'mes' }, ano: { href: '#ano', label: 'Ano', icon: 'ano' }, ajustes: { href: '#ajustes', label: 'Ajustes', icon: 'ajustes' }, busca: { href: '#busca', label: 'Buscar', icon: 'busca' } }[k] || null;
 }
 const barIcon = (e, info) => { const ic = e.icon || info.icon; return BAR_ICONS[ic] ? biSvg(ic) : `<span class="barsym">${svg(ic, '#1d1c1a', false, 22)}</span>`; };
 function barKey() {
   if (R.view === 'casa') return ['casa'];
   if (R.view === 'ajustes') return ['ajustes'];
+  if (R.view === 'busca') return ['busca'];
   if (R.view === 'caderno') return ['c:' + R.key, 'casa'];
   if (R.view === 'page') {
     if (R.kind === 'p') { const b = S.cfg.books.find((x) => x.sheets.includes(R.key)); return ['f:' + R.key, b ? 'c:' + b.id : '', 'casa']; }
@@ -878,7 +972,7 @@ function barSettingsHTML() {
   const sheets = S.cfg.books.flatMap((b) => b.sheets.map((id) => S.pages[id]).filter((p) => p && !p.del).map((p) => opt('f:' + p.id, b.name + ' › ' + (p.title || 'Sem título')))).join('');
   return `<section class="set"><h2>Barra de baixo</h2><p class="muted">Até 7 atalhos, na ordem da barra.</p>${rows}
     ${list.length < 7 ? `<select data-baradd aria-label="Adicionar à barra"><option value="">+ adicionar à barra…</option>
-      <optgroup label="Páginas">${opt('casa', 'Casa')}${opt('dia', 'Dia (hoje)')}${opt('semana', 'Semana')}${opt('mes', 'Mês')}${opt('ano', 'Ano')}${opt('ajustes', 'Ajustes')}</optgroup>
+      <optgroup label="Páginas">${opt('casa', 'Casa')}${opt('dia', 'Dia (hoje)')}${opt('semana', 'Semana')}${opt('mes', 'Mês')}${opt('ano', 'Ano')}${opt('busca', 'Buscar')}${opt('ajustes', 'Ajustes')}</optgroup>
       ${PLISTS().length ? `<optgroup label="Períodos">${PLISTS().map((L) => opt('r:' + L.id, L.name || 'Períodos')).join('')}</optgroup>` : ''}
       <optgroup label="Cadernos">${S.cfg.books.map((b) => opt('c:' + b.id, b.name)).join('')}</optgroup>
       <optgroup label="Folhas">${sheets}</optgroup></select>` : '<p class="muted">A barra cabe até 7 itens.</p>'}
@@ -908,6 +1002,7 @@ function render(force) {
   else if (R.view === 'casa') { document.body.classList.remove('fitpage'); view.innerHTML = casaHTML(); }
   else if (R.view === 'caderno') document.body.classList.remove('fitpage'), view.innerHTML = bookHTML(S.cfg.books.find((x) => x.id === R.key));
   else if (R.view === 'ajustes') { document.body.classList.remove('fitpage'); view.innerHTML = settingsView(); }
+  else if (R.view === 'busca') { document.body.classList.remove('fitpage'); view.innerHTML = searchView(); setTimeout(() => { const i = view.querySelector('[data-sq2]'); if (i && !SQ) i.focus(); }, 50); }
   snapSoon();
 }
 // ---------------- abrir instantâneo ----------------
@@ -1241,7 +1336,7 @@ function pageHTML(p) {
   const fit = fitOf(p) && !editing && MODE() === 'port';
   document.body.classList.toggle('fitpage', fit);
   const autoMode = MODE() !== 'port' && !cm;
-  return head + empty + `<div class="grid${fit ? ' fit' : ''}${editing ? ' editing' : ''}${cm ? ' g12 custom' : ''}${autoMode && editing ? ' autopack' : ''}">${tiles}</div>` + (editing ? editBar(p) : '');
+  return head + empty + pendBanner(p) + `<div class="grid${fit ? ' fit' : ''}${editing ? ' editing' : ''}${cm ? ' g12 custom' : ''}${autoMode && editing ? ' autopack' : ''}">${tiles}</div>` + (editing ? editBar(p) : '');
 }
 function loginHint() {
   if (!S.configured || S.user || !S.ready || sessionStorage.getItem('ponto:nohint')) return '';
@@ -1356,6 +1451,7 @@ function openLetter(t) {
   setTimeout(() => form?.querySelector('input')?.focus(), 60);
 }
 function tileHTML(lt, lp) {
+  if (lt.type === 'mes' && lt.cview === 'dia') { lt.type = 'agenda'; delete lt.cview; } // a agenda do dia virou um tipo próprio
   const S2 = src(lt), t0 = S2 ? S2.t : lt, p = S2 ? S2.p : lp;
   // a grade ligada usa o conteúdo da original, mas tamanho e título próprios
   const t = S2 ? { ...t0, id: lt.id, w: lt.w, h: lt.h, ov: lt.ov, title: lt.title || t0.title, showTitle: lt.showTitle, tsz: lt.tsz, tf: lt.tf, tb: lt.tb, ti: lt.ti, tc: lt.tc, items: t0.items, link: lt.link, flt: lt.flt, crules: lt.crules, rday: lt.rday, rtid: lt.rtid, sort: lt.sort, showProps: lt.showProps ?? t0.showProps, doneLast: lt.doneLast, cper: lt.cper || t0.cper, cavg: lt.cavg, chist: lt.chist } : lt;
@@ -1368,6 +1464,7 @@ function tileHTML(lt, lp) {
   if (t.type === 'lista') body = listHTML(t, p, lp);
   else if (t.type === 'texto') body = `<textarea class="ta${textCls(t)}" data-ta rows="2" style="${styleOf(t.xb, t.xi, t.xc)}" placeholder="${esc(!title && t.title ? t.title : 'Escreva…')}" aria-label="${esc(t.title || 'Texto')}">${esc(t.text)}</textarea>`;
   else if (t.type === 'mes') body = monthHTML(t, p);
+  else if (t.type === 'agenda') body = dayCalHTML(t, p);
   else if (t.type === 'semana') body = weekHTML(t, p);
   else if (t.type === 'habitos') body = habitsHTML(t, lp);
   else if (t.type === 'relogio') body = clockHTML(t);
@@ -1416,7 +1513,7 @@ function calPick(t) {
 /** Só os símbolos marcados com "aparecer nos calendários" entram nos calendários (o padrão é não entrar). */
 const inCal = (it) => catOf(it.cat).cal === true;
 /** Cada calendário pode escolher os próprios tipos de tarefa (t.calCats); sem escolha, segue o padrão. */
-const inCalT = (t, it, p = cur) => (t?.calCats ? t.calCats.includes(it.cat) : t?.type === 'semana' ? true : inCal(it)) && (!it.id || condsMatch(t?.flt?.more, it, p));
+const inCalT = (t, it, p = cur, rot = false) => (t?.calCats ? t.calCats.includes(it.cat) : t?.type === 'semana' || rot ? true : inCal(it)) && (!it.id || condsMatch(t?.flt?.more, it, p));
 /** Agendas do Google de um calendário (t.gcals); sem escolha, as dos Ajustes. */
 const gcalsOf = (t) => (t?.gcals?.length ? t.gcals : S.cfg.gcal?.cals || []);
 /** Atalhos no topo para o período de cada lista que contém o dia (ex.: "Q4"). */
@@ -1566,6 +1663,7 @@ function propText(it, pr) {
   return pr.type === 'data' ? fmtShort(v) : String(v);
 }
 function listHTML(t, p, shown = p) {
+  if (t.from === 'dias') t = { ...t, items: gatherDays(shown, t) }; // junta as tarefas dos dias (a grade não guarda itens)
   const c = catOf(t.addCat), ls = t.ls || 'simbolos';
   const vis = visibleItems(t, shown); // filtros como "dia da página" valem para a página que está MOSTRANDO a lista
   const items = vis.map((it, i) => {
@@ -1573,9 +1671,9 @@ function listHTML(t, p, shown = p) {
     const strike = ls === 'simbolos' ? k.strike : t.lstrike !== false;
     const cr = crOf(t, it, shown);
     const st = (ls === 'simbolos' ? styleOf(k.b, k.i, k.tcol && !cr ? k.color : '') : '') + (cr ? ';' + crText(cr) : '');
-    return `<li${cr ? ` style="--cr:${cr.color || CR_GRAY}"` : ''} class="it${cr ? ' crul' + (cr.sym ? ' crs' : '') : ''}${it.done ? ' done' : ''}${it.done && strike ? ' strike' : ''}${ls !== 'simbolos' && it.done && !strike ? ' dim' : ''}" data-item="${it.id}">
+    return `<li${cr ? ` style="--cr:${cr.color || CR_GRAY}"` : ''} class="it${cr ? ' crul' + (cr.sym ? ' crs' : '') : ''}${it.done ? ' done' : ''}${it.done && strike ? ' strike' : ''}${ls !== 'simbolos' && it.done && !strike ? ' dim' : ''}"${it._src ? ` data-src="${it._src}"` : ''} data-item="${it.id}">
       ${ls === 'simbolos' && k.fix ? `<button class="sym ls-${ls} fixed" data-open aria-label="${esc(k.name)}: ${esc(it.text)}">${marker(t, it, i, crSym(cr))}</button>` : `<button class="sym ls-${ls}" data-toggle aria-label="${it.done ? 'Desmarcar' : 'Concluir'}: ${esc(it.text)}">${marker(t, it, i, crSym(cr))}</button>`}
-      <button class="tx" data-open style="${st}">${esc(it.text)}${it.due && t.showDue !== false && !(shown?.kind === 'd' && it.due === shown.key && t.dueFmt !== 'wd') ? `<span class="due${!it.done && it.due < today() ? ' late' : ''}">${t.dueFmt === 'wd' ? DIAS3[parse(it.due).getDay()] : fmtShort(it.due)}</span>` : ''}${(t.showProps || []).map((pid) => { const pr = S.cfg.props.find((x) => x.id === pid), tx = pr && propText(it, pr); return tx ? `<span class="pv">${esc(tx)}</span>` : ''; }).join('')}</button></li>`;
+      <button class="tx" data-open style="${st}">${esc(it.text)}${!it.due && it._day && shown?.kind !== 'd' && t.showDue !== false ? `<span class="due">${fmtShort(it._day)}</span>` : ''}${it.due && t.showDue !== false && !(shown?.kind === 'd' && it.due === shown.key && t.dueFmt !== 'wd') ? `<span class="due${!it.done && it.due < today() ? ' late' : ''}">${t.dueFmt === 'wd' ? DIAS3[parse(it.due).getDay()] : fmtShort(it.due)}</span>` : ''}${(t.showProps || []).map((pid) => { const pr = S.cfg.props.find((x) => x.id === pid), tx = pr && propText(it, pr); return tx ? `<span class="pv">${esc(tx)}</span>` : ''; }).join('')}</button></li>`;
   }).join('');
   const ph = !t.showTitle && t.title && !t.items.length ? t.title : 'Nova linha';
   const badge = editing && (filtered(t) || (t.sort && t.sort !== 'manual')) ? `<p class="fbadge">${filtered(t) ? `filtro: mostrando ${vis.length} de ${t.items.length}` : ''}${t.sort && t.sort !== 'manual' ? `${filtered(t) ? ' · ' : ''}ordem: ${{ prazo: 'prazo', simbolo: 'símbolo', alfa: 'A–Z', recentes: 'mais novas' }[t.sort]}` : ''}</p>` : '';
@@ -1594,7 +1692,7 @@ const dowsHTML = (t) => { const ws = S.cfg.weekStart || 0; return `<div class="d
 function periodCalHTML(t, p, range) {
   const [A, B] = range || pageRange(p), td = today(), ws = S.cfg.weekStart || 0, show = t.calShow || 'simbolos';
   const cell = (k, label, extra = '') => {
-    const its = dayItems(k).filter(({ it }) => inCalT(t, it, p));
+    const its = dayItems(k, t).filter(({ it, rot }) => inCalT(t, it, p, rot));
     const dots = show === 'simbolos' ? its.slice(0, 4).map(({ it }) => { const c = catOf(it.cat); return svg(c.shape, crSym(crOf(t, it, p), c.color), filledOf(it), 8); }).join('') + (its.length > 4 ? '<i>+</i>' : '') : '';
     const txt = show === 'texto' ? its.slice(0, 3).map(({ it }) => `<span class="${filledOf(it) && !catOf(it.cat).fix ? 'dn' : ''}" style="${crText(crOf(t, it, p))}">${esc(it.text)}</span>`).join('') : '';
     return `<button class="cd${extra}${its.length ? ' has' : ''}${k === td ? ' now' : ''}${show === 'texto' ? ' wt' : ''}" ${t.calClick !== 'dia' ? `data-calday="${k}"` : `data-go="dia/${k}"`}><b style="${dayNumStyle(t, k, !!extra)}">${label}</b>${show === 'simbolos' ? `<span class="dots">${dots}</span>` : show === 'texto' ? `<span class="ctx">${txt}</span>` : ''}</button>`;
@@ -1635,7 +1733,7 @@ function dayCalHTML(t, p) {
   }
   const tm = (x) => (x.allDay ? 'dia todo' : x.start.slice(11, 16));
   const end = (x) => (x.allDay || !x.end ? '' : x.end.slice(11, 16));
-  const its = dayTasks(k).filter(({ it }) => inCalT(t, it, p));
+  const its = dayTasks(k, t).filter(({ it, rot }) => inCalT(t, it, p, rot));
   const now = k === td ? new Date().toTimeString().slice(0, 5) : '';
   let nowShown = !now;
   const evRows = evs.map((x, i) => {
@@ -1650,7 +1748,6 @@ function dayCalHTML(t, p) {
     ${GC.linked() ? `<button class="lk" data-calnew="${k}">+ evento</button>` : ''}</div>`;
 }
 function monthHTML(t, p) {
-  if (t.cview === 'dia') return dayCalHTML(t, p);
   if (t.plist) { const r = periodFor(t.plist, p); if (r) return periodCalHTML(t, p, r.slice(0, 2)) + (r[2] ? `<p class="pcalname">${esc(r[2].name || '')}</p>` : ''); return `<p class="muted">Nenhum período de “${esc(plist(t.plist)?.name || '')}” inclui este dia. Crie em Ajustes › Períodos.</p>`; }
   if (p.kind === 'r' && pOf(p).P) return periodCalHTML(t, p);
   const base = ctxDate(p), off = OFF[t.id] || 0;
@@ -1660,7 +1757,7 @@ function monthHTML(t, p) {
   let cells = '';
   const adjOn = t.adj !== false;
   const mcell = (k, d, adj) => {
-    const its = dayItems(k).filter(({ it }) => inCalT(t, it, p));
+    const its = dayItems(k, t).filter(({ it, rot }) => inCalT(t, it, p, rot));
     const show = t.calShow || 'simbolos';
     const dots = show === 'simbolos' ? its.slice(0, 4).map(({ it }) => { const c = catOf(it.cat); return svg(c.shape, crSym(crOf(t, it, p), c.color), filledOf(it), 8); }).join('') + (its.length > 4 ? '<i>+</i>' : '') : '';
     const txt = show === 'texto' ? its.slice(0, 3).map(({ it }) => `<span class="${filledOf(it) && !catOf(it.cat).fix ? 'dn' : ''}" style="${crText(crOf(t, it, p))}">${esc(it.text)}</span>`).join('') : '';
@@ -1683,8 +1780,8 @@ function weekHTML(t, p) {
   let rows = '';
   for (let i = 0; i < 7; i++) {
     const d = addDays(a, i), k = ymd(d);
-    const its = dayItems(k).filter(({ it }) => inCalT(t, it, p)).map(({ t: lt, it }) => { const c = catOf(it.cat), cr = crOf(t, it, p); return `<li class="${it.done ? 'done' : ''}${it.done && c.strike ? ' strike' : ''}"><button class="sym xs" data-wtog="${k}|${lt.id}|${it.id}" aria-label="Concluir ${esc(it.text)}">${svg(c.shape, crSym(cr, c.color), filledOf(it), 14)}</button><span style="${crText(cr)}">${esc(it.text)}</span></li>`; }).join('');
-    rows += `<div class="wd${k === td ? ' now' : ''}"><button class="wl" style="${dayNumStyle(t, k)}" ${t.calClick !== 'dia' ? `data-calday="${k}"` : `data-go="dia/${k}"`}><span>${DIAS3[d.getDay()]}</span><b>${d.getDate()}</b></button>
+    const its = dayItems(k, t).filter(({ it, rot }) => inCalT(t, it, p, rot)).map(({ p: sp, t: lt, it }) => { const c = catOf(it.cat), cr = crOf(t, it, p); return `<li class="${it.done ? 'done' : ''}${it.done && c.strike ? ' strike' : ''}"><button class="sym xs" data-wtog="${k}|${lt.id}|${it.id}|${sp?.id || ''}" aria-label="Concluir ${esc(it.text)}">${svg(c.shape, crSym(cr, c.color), filledOf(it), 14)}</button><span style="${crText(cr)}">${esc(it.text)}</span></li>`; }).join('');
+    rows += `<div class="wd${k === td ? ' now' : ''}" ${t.calClick !== 'dia' ? `data-calday="${k}"` : `data-go="dia/${k}"`}><button class="wl" style="${dayNumStyle(t, k)}" ${t.calClick !== 'dia' ? `data-calday="${k}"` : `data-go="dia/${k}"`}><span>${DIAS3[d.getDay()]}</span><b>${d.getDate()}</b></button>
       <div class="wc"><ul>${its}</ul>${WADD === k ? `<input class="addin" data-waddin="${k}" placeholder="Adicionar em ${DIAS[d.getDay()]}…" enterkeyhint="enter" autocomplete="off">` : ''}</div>
       <button class="ib sm wadd" data-wadd="${k}" aria-label="Adicionar em ${DIAS[d.getDay()]}">+</button></div>`;
   }
@@ -2018,7 +2115,7 @@ function casaHTML() {
   const all = sortedBooks(), favs = all.filter((b) => b.fav).map(card).join(''), rest = all.filter((b) => !b.fav).map(card).join('');
   const pq = PLISTS().filter((L) => !L.arch && pitems(L).length).map((L) => `<a href="#periodo/${L.id}">${periodLabel(L)}</a>`).join('');
   const quick = `<div class="quick"><a href="#dia">Hoje</a><a href="#semana">Esta semana</a><a href="#mes">Este mês</a><a href="#ano">Este ano</a>${pq}</div>`;
-  return `<a class="gear" href="#ajustes" aria-label="Ajustes">${biSvg('ajustes')}</a><header class="hello"><h1>${greeting()}${name ? ', ' + esc(name) : ''}</h1><p class="sub">${cap(DIAS[d.getDay()])}, ${d.getDate()} de ${MESES[d.getMonth()]}</p></header>
+  return `<a class="gear srch" href="#busca" aria-label="Buscar">${biSvg('busca')}</a><a class="gear" href="#ajustes" aria-label="Ajustes">${biSvg('ajustes')}</a><header class="hello"><h1>${greeting()}${name ? ', ' + esc(name) : ''}</h1><p class="sub">${cap(DIAS[d.getDay()])}, ${d.getDate()} de ${MESES[d.getMonth()]}</p></header>
     <div class="sortrow"><span class="sorts">${[['recente', 'mexidos por último'], ['alfa', 'A–Z']].map(([v, l]) => `<button class="lk${mode === v ? ' on' : ''}" data-bsort="${v}" aria-pressed="${mode === v}">${l}</button>`).join('')}</span>
       <span class="sorts" aria-label="Cadernos por linha">${[2, 3, 4].map((n) => `<button class="lk${cols === n ? ' on' : ''}" data-bcols="${n}" aria-pressed="${cols === n}" aria-label="${n} por linha">${n}</button>`).join('')}<span class="muted">por linha</span></span></div>
     ${favs ? `<div class="lib bc${cols}">${favs}</div>` : ''}${quick}
@@ -2055,7 +2152,7 @@ function editorRows(kind) {
 
     ${kind === 'cats' ? `<label class="sc" title="Atalho: escreva /atalho e espaço numa lista">/<input data-ershort value="${esc(c.short || '')}" placeholder="atalho" maxlength="12" autocapitalize="off" autocomplete="off" spellcheck="false" aria-label="Atalho"></label>` : ''}
     <button class="ib sm" data-erdel aria-label="Apagar">×</button>
-    ${kind === 'cats' ? `<details class="erm" data-erm="${c.id}"${ER_OPEN.has(c.id) ? ' open' : ''}><summary>${catSummary(c)}</summary><div class="ckr"><span class="muted">Ao tocar no símbolo:</span><select data-erfix aria-label="Comportamento">${[['', 'concluir (vazado → preenchido)'], ['vazio', 'nada: sempre vazado'], ['cheio', 'nada: sempre preenchido']].map(([v, l]) => `<option value="${v}"${(c.fix || '') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div><div class="ckr"><span class="muted">Quando escrito:</span>${[['strike', 'riscar ao concluir'], ['tcol', 'texto na cor'], ['b', 'negrito'], ['i', 'itálico'], ['cal', 'aparecer nos calendários']].map(([f, l]) => `<label class="ck"><input type="checkbox" data-erflag="${f}" ${c[f] ? 'checked' : ''}> ${l}</label>`).join('')}</div></details>` : ''}
+    ${kind === 'cats' ? `<details class="erm" data-erm="${c.id}"${ER_OPEN.has(c.id) ? ' open' : ''}><summary>${catSummary(c)}</summary><div class="ckr"><span class="muted">Ao tocar no símbolo:</span><select data-erfix aria-label="Comportamento">${[['', 'concluir (vazado → preenchido)'], ['vazio', 'não muda (sempre vazado)'], ['cheio', 'não muda (sempre preenchido)']].map(([v, l]) => `<option value="${v}"${(c.fix || '') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div><div class="ckr"><span class="muted">No texto da tarefa:</span>${[['strike', 'riscar ao concluir'], ['tcol', 'texto na cor'], ['b', 'negrito'], ['i', 'itálico'], ['cal', 'aparecer nos calendários']].map(([f, l]) => `<label class="ck"><input type="checkbox" data-erflag="${f}" ${c[f] ? 'checked' : ''}> ${l}</label>`).join('')}</div></details>` : ''}
     ${kind === 'counters' ? `<div class="ckr goals"><span class="muted">Metas:</span>${[['dia', 'por dia'], ['semana', 'por semana'], ['mes', 'por mês'], ['ano', 'por ano'], ['sempre', 'no total']].map(([per, l]) => `<label class="sc">${l}<input data-ergoalp="${per}" value="${esc(c.goals ? c.goals[per] ?? '' : per === 'sempre' ? c.goal || '' : '')}" inputmode="numeric" placeholder="—" aria-label="Meta ${l}"></label>`).join('')}</div>` : ''}
   </div>`).join('');
 }
@@ -2232,14 +2329,14 @@ function settingsHTML() {
   <section class="set"><h2>Períodos</h2><p class="muted">Trimestres, semestres, férias… Cada período ganha a própria página.</p>${periodosHTML()}<button class="lk" data-plnew>+ nova lista de períodos</button></section>
   <section class="set"><h2>Tarefas recorrentes</h2><p class="muted">Só existe a próxima: quando o dia dela passa, entra a seguinte.</p>${recHTML()}<button class="lk" data-recnew>+ tarefa recorrente</button></section>
   <section class="set"><h2>Rotinas</h2><p class="muted">Uma lista com nome e itens em ordem, que aparece como grade nos dias em que acontece.</p>${rotinasHTML()}<button class="lk" data-rotnew>+ nova rotina</button></section>
-  <section class="set"><h2>Hábitos</h2>${editorRows('habits')}<button class="lk" data-newhab>+ novo hábito</button></section>
+  <section class="set"><h2>Hábitos</h2><p class="muted">O que você quer marcar a cada dia. Aparecem numa grade do tipo Hábitos.</p>${editorRows('habits')}<button class="lk" data-newhab>+ novo hábito</button></section>
   <section class="set"><h2>Humor</h2><p class="muted">Os humores da grade de humor, do pior para o melhor (de 2 a 9).</p>${moodsOf().map(([l, c], i) => `<div class="er" data-moodrow="${i}"><button class="swb" data-moodcolor style="background:${c}" aria-label="Cor"></button><input data-moodname value="${esc(l)}" aria-label="Nome do humor ${i + 1}">${i ? `<button class="ib sm" data-moodup aria-label="Subir">↑</button>` : ''}${moodsOf().length > 2 ? '<button class="ib sm" data-mooddel aria-label="Apagar">×</button>' : ''}</div>`).join('')}${moodsOf().length < 9 ? '<button class="lk" data-moodadd>+ humor</button>' : ''}</section>
   <section class="set"><h2>Contadores</h2><p class="muted">Para contar quantas vezes você fez algo. Coloque numa grade do tipo Contador.</p>${editorRows('counters')}<button class="lk" data-newcnt>+ novo contador</button></section>
   <section class="set"><h2>Propriedades das tarefas</h2><p class="muted">Campos extras das tarefas. Data, concluída em, criada em e notas já existem.</p>${props}<button class="lk" data-newprop>+ nova propriedade</button></section>
   <section class="set"><h2>Modelos</h2>
     <p class="lab">Como nasce cada página</p><div class="setlist mini">${[['dia', 'Dia'], ['semana', 'Semana'], ['mes', 'Mês'], ['ano', 'Ano']].map(([k, l]) => `<a class="setrow" href="#modelo/${k}"><span><b>${l}</b></span><i aria-hidden="true">›</i></a>`).join('')}</div>
     <p class="lab">Outros modelos</p>${modelosHTML()}<button class="lk" data-mdnew>+ novo modelo</button>
-    <p class="muted">Cada modelo pode valer sozinho em certos dias (ex.: fins de semana). Em qualquer página: lápis › Aplicar ou Salvar como modelo.</p></section>
+    <p class="muted">Cada modelo pode valer sozinho em certos dias (ex.: fins de semana). Em qualquer página, toque no lápis: “Aplicar um modelo…” ou “Salvar como modelo…”.</p></section>
   ${notionHTML()}
   <section class="set"><h2>Google Agenda</h2>${gcalHTML()}</section>
   <section class="set"><h2>Notificações</h2>${avisosHTML()}</section>
@@ -2265,7 +2362,7 @@ function openSheet(draw, h = {}) {
   });
   sh.addEventListener('input', (e) => { if (e.target.tagName === 'TEXTAREA') autosize(e.target); h.input?.(e, redraw); });
   sh.addEventListener('change', (e) => h.change?.(e, redraw));
-  SHEET = { bg, onClose: h.close };
+  SHEET = { bg, onClose: h.close, redraw };
   requestAnimationFrame(() => bg.classList.add('in'));
 }
 function closeSheet() {
@@ -2277,8 +2374,55 @@ function closeSheet() {
 const seg = (attr, cur, opts) => `<div class="seg">${opts.map(([v, l]) => `<button data-${attr}="${v}" aria-pressed="${String(cur) === String(v)}">${l}</button>`).join('')}</div>`;
 const swatches = (key, curV) => `<div class="sws"><button class="sw none" data-col="${key}|" aria-pressed="${!curV}" aria-label="Padrão"></button>${COLORS.map(([c, n]) => `<button class="sw" style="background:${c}" data-col="${key}|${c}" aria-pressed="${curV === c}" aria-label="${n}"></button>`).join('')}</div>`;
 
-const TYPES = [['carta', 'Carta (envelope)'], ['lista', 'Lista'], ['texto', 'Texto para escrever'], ['nota', 'Texto fixo'], ['imagem', 'Imagem'], ['mes', 'Calendário do mês'], ['semana', 'Semana'], ['habitos', 'Hábitos'], ['contador', 'Contador'], ['humor', 'Humor'], ['resumo', 'Resumo'], ['timer', 'Timer / Pomodoro'], ['relogio', 'Relógio'], ['contagem', 'Contagem regressiva']];
+const TYPES = [['carta', 'Carta (envelope)'], ['lista', 'Lista'], ['texto', 'Texto para escrever'], ['nota', 'Texto fixo'], ['imagem', 'Imagem'], ['mes', 'Calendário do mês'], ['semana', 'Semana'], ['agenda', 'Agenda do dia'], ['habitos', 'Hábitos'], ['contador', 'Contador'], ['humor', 'Humor'], ['resumo', 'Resumo'], ['timer', 'Timer / Pomodoro'], ['relogio', 'Relógio'], ['contagem', 'Contagem regressiva']];
 const TYPE_NAME = { carta: 'carta', lista: 'lista', texto: 'texto', nota: 'texto fixo', imagem: 'imagem', mes: 'mês', semana: 'semana', habitos: 'hábitos', contador: 'contador', humor: 'humor', resumo: 'resumo', timer: 'timer', relogio: 'relógio', contagem: 'contagem' };
+// ---------------- busca ----------------
+let SQ = '';
+const nrmq = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+function pageHref(p) {
+  if (!p) return '';
+  if (p.kind === 'd') return '#dia/' + p.key;
+  if (p.kind === 'w') return '#semana/' + p.key;
+  if (p.kind === 'm') return '#mes/' + p.key;
+  if (p.kind === 'y') return '#ano/' + p.key;
+  if (p.kind === 'p') return '#f/' + p.id;
+  if (p.kind === 'r') { const [l, pid] = String(p.key).split(':'); return '#periodo/' + l + '/' + pid; }
+  return '';
+}
+function searchAll(q) {
+  const n = nrmq(q).trim(); if (n.length < 2) return null;
+  const tasks = [], texts = [], pages = [];
+  const label = (p) => (p.kind === 'rt' ? 'Rotina ' + (rotOf(p.rid)?.name || '') : pageName(p));
+  for (const p of Object.values(S.pages)) {
+    if (!p || p.del || !p.tiles) continue;
+    if (p.kind === 'p' && nrmq(p.title).includes(n)) pages.push(p);
+    const walk = (ts) => { for (const t of ts || []) {
+      if (t.inner) walk([t.inner]);
+      if (t.link) continue;
+      for (const it of t.items || []) if (nrmq(it.text + ' ' + (it.notes || '')).includes(n)) tasks.push({ p, t, it, where: label(p), when: it.due || (p.kind === 'd' ? p.key : '') });
+      const tx = t.type === 'texto' ? t.text : t.type === 'nota' ? t.note : '';
+      if (tx && nrmq(tx).includes(n)) { const i = nrmq(tx).indexOf(n), a = Math.max(0, i - 30); texts.push({ p, t, where: label(p), snip: (a ? '…' : '') + tx.slice(a, i + n.length + 50) + (i + n.length + 50 < tx.length ? '…' : '') }); }
+    } };
+    walk(p.tiles);
+  }
+  tasks.sort((a, b) => (a.it.done - b.it.done) || String(b.when).localeCompare(String(a.when)));
+  return { tasks, texts, pages };
+}
+function searchResultsHTML() {
+  const r = searchAll(SQ);
+  if (!r) return '<p class="muted">Escreva pelo menos duas letras. Procura em tarefas, notas das tarefas, textos e nomes de folhas.</p>';
+  const n = r.tasks.length + r.texts.length + r.pages.length;
+  if (!n) return `<p class="muted">Nada encontrado para “${esc(SQ)}”.</p>`;
+  const hl = (x) => { const s0 = String(x || ''), i = nrmq(s0).indexOf(nrmq(SQ).trim()); return i < 0 ? esc(s0) : esc(s0.slice(0, i)) + '<mark>' + esc(s0.slice(i, i + SQ.trim().length)) + '</mark>' + esc(s0.slice(i + SQ.trim().length)); };
+  return `${r.tasks.length ? `<p class="lab">Tarefas (${r.tasks.length})</p><div class="sres">${r.tasks.slice(0, 80).map(({ p, t, it, where, when }) => { const k = catOf(it.cat); return `<button class="sr${it.done ? ' dn' : ''}" data-sres="${p.id}|${t.id}|${it.id}"><span class="sym">${svg(k.shape, k.color, !!it.done, 16)}</span><span class="srt"><b>${hl(it.text)}</b><small>${esc(where)}${when && !(p.kind === 'd' && when === p.key) ? ' · ' + fmtShort(when) : ''}</small></span></button>`; }).join('')}</div>` : ''}
+    ${r.texts.length ? `<p class="lab">Textos (${r.texts.length})</p><div class="sres">${r.texts.slice(0, 40).map(({ p, t, where, snip }) => `<button class="sr" ${pageHref(p) ? `data-go="${pageHref(p).slice(1)}"` : ''}><span class="srt"><b>${hl(snip)}</b><small>${esc(where)}${t.title ? ' · ' + esc(t.title) : ''}</small></span></button>`).join('')}</div>` : ''}
+    ${r.pages.length ? `<p class="lab">Folhas (${r.pages.length})</p><div class="sres">${r.pages.map((p) => `<button class="sr" data-go="f/${p.id}"><span class="srt"><b>${hl(p.title)}</b><small>${esc(S.cfg.books.find((b) => b.sheets.includes(p.id))?.name || 'Folha')}</small></span></button>`).join('')}</div>` : ''}`;
+}
+function searchView() {
+  return `<header class="ph"><div class="pht"><h1 class="ts-m">Buscar</h1></div></header>
+    <div class="sbox"><input data-sq2 type="search" value="${esc(SQ)}" placeholder="Procurar em tudo…" aria-label="Procurar" enterkeyhint="search" autocomplete="off"></div>
+    <div id="sres">${searchResultsHTML()}</div>`;
+}
 function pageName(p) {
   if (p.kind === 'p') { const b = S.cfg.books.find((x) => x.sheets.includes(p.id)); return (b ? b.name + ' › ' : '') + (p.title || 'Sem título'); }
   if (p.kind === 'd') { const d = parse(p.key); return `Dia ${d.getDate()}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`; }
@@ -2305,7 +2449,7 @@ function linkOptions(p, t) {
 const TS_OPEN = new Set(['conteudo']);
 const condArr = (t, key) => (key === 'f' ? ((t.flt ||= {}).more ||= []) : ((t.crules ||= [])[+key.slice(1)].conds ||= []));
 const tsec = (k, label, html, hide) => (hide === 'hide' || !String(html).replace(/<!--.*?-->/g, '').trim() ? '' : `<details class="ts" data-ts="${k}"${TS_OPEN.has(k) ? ' open' : ''}><summary>${label}</summary><div class="tsb">${html}</div></details>`);
-const TYPE_GROUPS = [['Escrever', ['lista', 'texto', 'nota', 'imagem', 'carta']], ['Tempo', ['mes', 'semana', 'relogio', 'timer', 'contagem']], ['Acompanhar', ['habitos', 'contador', 'humor', 'resumo']]];
+const TYPE_GROUPS = [['Escrever', ['lista', 'texto', 'nota', 'imagem', 'carta']], ['Tempo', ['mes', 'semana', 'agenda', 'relogio', 'timer', 'contagem']], ['Acompanhar', ['habitos', 'contador', 'humor', 'resumo']]];
 function typeChips(t) {
   const name = Object.fromEntries(TYPES);
   const hasR = (S.cfg.rotinas || []).some((r) => r.v === 2);
@@ -2331,10 +2475,11 @@ function tileSheet(tid) {
     ${t.type === 'contador' && !t.link ? `
       <p class="lab">Contadores nesta grade</p><div class="chips">${(S.cfg.counters || []).map((c) => `<button data-cntt="${c.id}" aria-pressed="${(t.counters || []).includes(c.id)}">${svg(c.shape, c.color, (t.counters || []).includes(c.id), 14)} ${esc(c.name)}</button>`).join('')}</div>
       <div class="row"><input class="grow" data-nc placeholder="Novo contador (ex.: copos de água)" aria-label="Novo contador"><input data-ncg inputmode="numeric" placeholder="meta" aria-label="Meta" style="width:80px;flex:none"><button class="btn" data-newc>Criar</button></div>` : ''}
+    ${t.type === 'lista' && !t.link && !t.rtid && p.kind !== 'p' ? `<p class="lab">Mostrar</p>${seg('tfrom', t.from === 'dias' ? 'dias' : 'propria', [['propria', 'Os itens desta grade'], ['dias', 'Todas as tarefas dos dias']])}${t.from === 'dias' ? srcBlockHTML(t) : ''}<p class="muted">${t.from === 'dias' ? `Junta as tarefas de todas as listas ${{ d: 'deste dia', w: 'dos dias desta semana', m: 'dos dias deste mês', y: 'dos dias deste ano', r: 'dos dias deste período' }[p.kind] || 'dos dias'}, inclusive as que vieram do Notion. O que você escrever aqui entra na lista do dia.` : 'Só o que foi escrito nesta grade.'}</p>` : ''}
+    ${t.type === 'lista' ? `<div class="chips"><button data-tbulk>Mudar todas as tarefas desta lista…</button></div>` : ''}
     ${t.type === 'lista' && !t.link ? `<p class="lab">Estilo da lista</p>${seg('ls', t.ls || 'simbolos', [['simbolos', 'Símbolos'], ['check', 'Caixinha'], ['bullets', 'Marcadores'], ['numeros', 'Números']])}
       <div class="row">${seg('sdue', t.showDue === false ? 0 : 1, [[1, 'Data ao lado'], [0, 'Sem data ao lado']])}</div>
-      ${p.kind === 'd' || p.kind === 't' && p.key === 'dia' || p.kind === 'x' ? `<p class="lab">Tarefas recorrentes</p>${seg('trot', t.rot === true ? 'sim' : t.rot === false ? 'nao' : 'auto', [['auto', 'Automático'], ['sim', 'Nesta'], ['nao', 'Nunca aqui']])}<p class="muted">${t.rot === true ? 'As recorrentes do dia entram nesta lista.' : t.rot === false ? 'As recorrentes nunca entram nesta lista.' : 'Entram na primeira lista do dia.'}</p>` : ''}
-      ${(S.cfg.rotinas || []).some((r) => r.v === 2) ? `<p class="lab">Copiar os itens de uma rotina para esta lista</p><div class="chips">${S.cfg.rotinas.filter((r) => r.v === 2).map((r) => `<button data-putrot="${r.id}">+ ${esc(r.name || 'Rotina')}</button>`).join('')}</div>` : ''}
+      ${p.kind === 'd' || p.kind === 't' && p.key === 'dia' || p.kind === 'x' ? `<p class="lab">Tarefas recorrentes</p>${seg('trot', t.rot === true ? 'sim' : t.rot === false ? 'nao' : 'auto', [['auto', 'Na 1ª lista'], ['sim', 'Nesta lista'], ['nao', 'Nunca aqui']])}<p class="muted">${t.rot === true ? 'As recorrentes do dia entram nesta lista.' : t.rot === false ? 'As recorrentes nunca entram nesta lista.' : 'Entram na primeira lista do dia.'}</p>` : ''}
       ${S.cfg.props.length ? `<p class="lab">Propriedades ao lado da tarefa</p><div class="chips">${S.cfg.props.map((pr) => `<button data-sprop="${pr.id}" aria-pressed="${(t.showProps || []).includes(pr.id)}">${esc(pr.name || 'Sem nome')}</button>`).join('')}</div>` : ''}
       ${(t.ls || 'simbolos') !== 'simbolos' ? `<div class="row">${seg('lstrike', t.lstrike === false ? 0 : 1, [[1, 'Riscar ao concluir'], [0, 'Não riscar']])}</div>` : '<p class="muted">Cada símbolo segue o que está em Ajustes › Símbolos.</p>'}
       ${NT.linked() && NT.conns().length ? `<p class="lab">Notion</p>
@@ -2376,13 +2521,13 @@ function tileSheet(tid) {
       <p class="muted">Quais humores existem, nomes e cores: Ajustes › Humor.</p>` : ''}
     ${t.type === 'timer' ? `<div class="row"><label class="f grow">Foco (min)<input data-foco inputmode="numeric" value="${esc(t.foco || 25)}"></label><label class="f grow">Pausa (min)<input data-pausa inputmode="numeric" value="${esc(t.pausa || 5)}"></label></div>
       ${(S.cfg.counters || []).length ? `<label class="f">Ao terminar um foco, somar 1 em<select data-tcnt><option value="">nenhum contador</option>${S.cfg.counters.map((c) => `<option value="${c.id}"${t.tcnt === c.id ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>` : ''}` : ''}
-    ${t.type === 'mes' || t.type === 'semana' ? calPick(t) + `<details class="help" data-ts="filtro"${TS_OPEN.has('filtro') ? ' open' : ''}><summary>Filtro${t.flt?.more?.length ? ` (${t.flt.more.length})` : ''}</summary>
+    ${t.type === 'agenda' ? '<p class="muted">Os eventos do Google Agenda em ordem, com uma linha na hora atual, e as tarefas do dia da página.</p>' : ''}
+    ${t.type === 'mes' || t.type === 'semana' || t.type === 'agenda' ? srcBlockHTML(t) + calPick(t) + `<details class="help" data-ts="filtro"${TS_OPEN.has('filtro') ? ' open' : ''}><summary>Filtro${t.flt?.more?.length ? ` (${t.flt.more.length})` : ''}</summary>
       <p class="muted">Além dos tipos acima, o calendário só mostra as tarefas que cumprem estas condições. “Da página” é a página que mostra o calendário.</p>${condEd(t.flt?.more, 'f')}</details>${colorRulesHTML(t)}` : ''}
-    ${t.type === 'mes' ? `<p class="lab">Mostrar</p>${seg('cview', t.cview || 'mes', [['mes', 'Mês (ou período)'], ['dia', 'Só o dia, como agenda']])}${t.cview === 'dia' ? '<p class="muted">Mostra os eventos do Google Agenda em ordem e as tarefas dos símbolos marcados com “aparecer nos calendários” (Ajustes › Símbolos).</p>' : ''}` : ''}
-    ${t.type === 'mes' && t.cview !== 'dia' && PLISTS().length ? `<p class="lab">O que o calendário mostra</p>${seg('plist', t.plist || '', [['', p.kind === 'r' ? 'Este período' : 'O mês'], ...PLISTS().map((L) => [L.id, 'Período: ' + (L.name || 'Períodos')])])}<p class="muted">Com uma lista de períodos, o calendário mostra só os dias do período dessa lista em que a página está (ex.: o semestre do dia).</p>` : ''}
+    ${t.type === 'mes' && PLISTS().length ? `<p class="lab">O que o calendário mostra</p>${seg('plist', t.plist || '', [['', p.kind === 'r' ? 'Este período' : 'O mês'], ...PLISTS().map((L) => [L.id, 'Período: ' + (L.name || 'Períodos')])])}<p class="muted">Com uma lista de períodos, o calendário mostra só os dias do período dessa lista em que a página está (ex.: o semestre do dia).</p>` : ''}
     ${t.type === 'mes' && (p.kind === 'r' || t.plist) ? `<p class="lab">No período</p>${seg('pcal', t.pcal || 'mes', [['mes', 'Mês a mês (só os dias do período)'], ['todos', 'Todos os dias do período']])}` : ''}
     ${t.type === 'mes' || t.type === 'semana' ? `<p class="lab">Ao tocar num dia</p>${seg('calclick', t.calClick === 'dia' ? 'dia' : 'mostrar', [['mostrar', 'Abrir o resumo do dia'], ['dia', 'Ir direto para o dia']])}<p class="muted">O resumo mostra os eventos da agenda e as tarefas daquele dia, com o botão “Ir para o dia”.</p>` : ''}
-    ${t.type === 'mes' && t.cview !== 'dia' ? `<details class="help" data-ts="calcores"${TS_OPEN.has('calcores') ? ' open' : ''}><summary>Dias vizinhos e cores dos dias</summary>
+    ${t.type === 'mes' ? `<details class="help" data-ts="calcores"${TS_OPEN.has('calcores') ? ' open' : ''}><summary>Dias vizinhos e cores dos dias</summary>
       <p class="lab">Dias do mês anterior e do seguinte</p>${seg('adj', t.adj === false ? 0 : 1, [[1, 'Mostrar'], [0, 'Não mostrar']])}
       <p class="muted">Completam as semanas do começo e do fim do mês.${t.plist || p.kind === 'r' ? ' No período, só aparecem os que estão dentro dele.' : ''}</p>
       ${t.adj === false ? '' : `<p class="lab">Cor dos dias vizinhos</p>${swatches('adjc', t.adjc)}`}
@@ -2477,10 +2622,21 @@ function tileSheet(tid) {
       else if (d.crsym) { const [i, v] = d.crsym.split('|'); t.crules[+i].sym = v === '1'; }
       else if ('tpull' in d) { closeSheet(); return pullSheet({ tile: t, page: p }); }
       else if (d.trday) t.rday = d.trday;
+      else if (d.srcl) { if (d.srcl === '1') delete t.srcLists; else t.srcLists = false; }
+      else if (d.srcro) {
+        const [rid, on] = d.srcro.split('|');
+        if (t.srcRot && !t.srcRotIds?.length) t.srcRotIds = (S.cfg.rotinas || []).filter((r) => r.v === 2).map((r) => r.id); // formato antigo (todas) vira a lista
+        delete t.srcRot;
+        const a = (t.srcRotIds ||= []), i = a.indexOf(rid);
+        if (on === '1' && i < 0) a.push(rid); else if (on === '0' && i >= 0) a.splice(i, 1);
+        if (!a.length) delete t.srcRotIds;
+      }
+      else if (d.tfrom) { if (d.tfrom === 'dias') { if ((t.items || []).length && !confirm('Esta grade tem itens próprios. Eles ficam guardados, mas não aparecem enquanto ela mostrar as tarefas dos dias. Continuar?')) return; t.from = 'dias'; } else delete t.from; }
       else if (d.tog) { t.tog = d.tog === '1'; if (!t.tog) delete t.coll; }
       else if (d.adj) t.adj = d.adj === '1';
       else if (d.tapon) { const c = NT.connFor(t); if (c) { (c.autoPull ||= {}).on = d.tapon === '1'; saveCfg(); if (c.autoPull.on) { toast('Trazer automático ligado'); autoPull(true, c.id); } } }
       else if ('tsend' in d) { closeSheet(); return sendSheet({ tile: t, page: p }); }
+      else if ('tbulk' in d) { closeSheet(); return setTimeout(() => bulkSheet(p, t), 30); }
       else if (d.sdue) t.showDue = d.sdue === '1';
       else if (d.trot) t.rot = d.trot === 'sim' ? true : d.trot === 'nao' ? false : undefined;
       else if (d.putrot) { const r = S.cfg.rotinas.find((x) => x.id === d.putrot); const L = tgt(p, t); if (r) { putRoutine(L.p, L.t, r); toast('Rotina posta'); } }
@@ -2667,6 +2823,14 @@ function condEd(cs, key, addLabel = '+ condição') {
   return `${rows}<button class="lk" data-xadd="${key}">${addLabel}</button>${(cs || []).length > 1 ? '<p class="muted">Condições ligadas por “e” valem juntas; “ou” começa outra alternativa. “não” inverte a condição.</p>' : ''}`;
 }
 /** Regras de cor por condição (listas e calendários). */
+/** "O que aparece aqui": as fontes de uma visualização. */
+function srcBlockHTML(t) {
+  const rs = (S.cfg.rotinas || []).filter((r) => r.v === 2);
+  const rtog = (r) => { const on = rotOk(t, r.id); return `<div class="trow"><span><b>Rotina ${esc(r.name || 'sem nome')}</b>${on ? `<small>${t.type === 'lista' ? 'As com dia, no dia delas; as sem dia, sem data.' : 'Só as tarefas que têm dia.'}</small>` : ''}</span><button class="tsw" role="switch" aria-checked="${on}" aria-label="Rotina ${esc(r.name || '')}" data-srcro="${r.id}|${on ? 0 : 1}"><i></i></button></div>`; };
+  return `<p class="lab">O que aparece aqui</p>
+    ${tog('srcl', srcLists(t), 'Tarefas das listas')}
+    ${rs.map(rtog).join('')}`;
+}
 function colorRulesHTML(t) {
   const rs = t.crules || [];
   const sw = (ri, cur) => `<div class="sws">${[[CR_GRAY, 'Cinza claro'], ...COLORS].map(([c, n]) => `<button class="sw" style="background:${c}" data-crcol="${ri}|${c}" aria-pressed="${(cur || CR_GRAY) === c}" aria-label="${n}"></button>`).join('')}</div>`;
@@ -2697,6 +2861,71 @@ function relOf(pr) {
   if (pr.type === 'relacao' && pr.rconn && pr.rcol) { const c = NT.connById(pr.rconn); return c ? { conn: c, col: pr.rcol } : null; }
   for (const c of NT.conns()) { const m = (c.map || []).find((x) => x.f === 'p:' + pr.id && c.schema?.[x.prop] === 'relation'); if (m) return { conn: c, col: m.prop }; }
   return null;
+}
+// ---------------- mudar todas de uma vez ----------------
+/** As tarefas que uma grade de lista mostra agora (respeita o filtro), já com a página e a grade onde cada uma mora. */
+function bulkTargets(p, t) {
+  if (t.from === 'dias') {
+    return visibleItems({ ...t, items: gatherDays(p, t) }, p).map((x) => {
+      const [pid, tid] = String(x._src || '').split('|'), P = S.pages[pid], T = P && findTile(P, tid), it = T?.items?.find((y) => y.id === x.id);
+      return it ? { P, T, it } : null;
+    }).filter(Boolean);
+  }
+  const L = tgt(p, t), v = t.link ? { ...L.t, flt: t.flt, sort: t.sort } : t.rtid ? t : L.t;
+  const base = t.rtid ? findTile(L.p, L.t.id) || L.t : L.t;
+  return visibleItems(v.items ? v : { ...v, items: base.items }, p).map((it) => ({ P: L.p, T: base, it }));
+}
+/** Grade desta página que mostra a tarefa (para "mudar todas desta lista" a partir da folha da tarefa). */
+function showingTile(p, tid) {
+  if (cur && cur !== p) {
+    const own = cur.tiles.find((x) => x.type === 'lista' && (x.link?.tile === tid || x.from === 'dias' || x.rtid && x.id === tid));
+    if (own) return { p: cur, t: own };
+  }
+  return { p, t: findTile(p, tid) };
+}
+function bulkSheet(p, t) {
+  const props = S.cfg.props.filter((pr) => !relOf(pr));
+  const firstCheck = props.find((pr) => /arquiv/i.test(pr.name || '')) || props.find((pr) => pr.type === 'check');
+  let what = firstCheck ? 'p:' + firstCheck.id : 'done', val = firstCheck ? '1' : '1';
+  const valUI = () => {
+    if (what === 'done') return seg('bkv', val, [['1', 'Feitas'], ['0', 'A fazer']]);
+    if (what === 'cat') return `<div class="chips cats">${S.cfg.cats.map((c) => `<button data-bkcat="${c.id}" aria-pressed="${c.id === val}">${svg(c.shape, c.color, false, 16)} ${esc(c.name)}</button>`).join('')}</div>`;
+    const pr = S.cfg.props.find((x) => 'p:' + x.id === what); if (!pr) return '';
+    if (pr.type === 'check') return seg('bkv', val, [['1', 'Marcar'], ['0', 'Desmarcar']]);
+    if (pr.type === 'opcao') return `<div class="chips">${['', ...String(pr.options || '').split(',').map((o) => o.trim()).filter(Boolean)].map((o) => `<button data-bkopt="${esc(o)}" aria-pressed="${o === val}">${o ? esc(o) : 'vazio'}</button>`).join('')}</div>`;
+    return `<input data-bkin type="${pr.type === 'data' ? 'date' : pr.type === 'numero' ? 'number' : 'text'}" value="${esc(val === '1' ? '' : val)}" placeholder="vazio apaga o valor" aria-label="Valor">`;
+  };
+  const draw = () => {
+    const n = bulkTargets(p, t).length;
+    return `<div class="shh"><h3>Mudar todas de uma vez</h3><button class="lk" data-close>fechar</button></div>
+      <p class="muted">Vale para as ${n} ${n === 1 ? 'tarefa' : 'tarefas'} que ${esc(t.title ? '“' + t.title + '”' : 'esta lista')} mostra agora${t.flt && Object.keys(t.flt).length ? ' (com o filtro dela)' : ''}.</p>
+      <p class="lab">O que mudar</p><div class="chips">${props.map((pr) => `<button data-bkw="p:${pr.id}" aria-pressed="${what === 'p:' + pr.id}">${esc(pr.name || 'Sem nome')}</button>`).join('')}<button data-bkw="done" aria-pressed="${what === 'done'}">Feita</button><button data-bkw="cat" aria-pressed="${what === 'cat'}">Símbolo</button></div>
+      <p class="lab">Para</p>${valUI()}
+      <button class="btn prim wide" data-bkgo${n ? '' : ' disabled'}>Aplicar a ${n} ${n === 1 ? 'tarefa' : 'tarefas'}</button>
+      ${NT.ready() ? '<p class="muted">As que estão no Notion são atualizadas lá também.</p>' : ''}`;
+  };
+  const apply = () => {
+    const xs = bulkTargets(p, t), pages = new Set(), pr = S.cfg.props.find((x) => 'p:' + x.id === what);
+    for (const { P, T, it } of xs) {
+      if (what === 'done') { if (catOf(it.cat).fix) continue; it.done = val === '1'; it.doneAt = it.done ? it.doneAt || today() : ''; }
+      else if (what === 'cat') { if (!val) continue; it.cat = val; }
+      else if (pr) { it.props ||= {}; it.props[pr.id] = pr.type === 'check' ? val === '1' : pr.type === 'numero' && val !== '' ? +val : val; }
+      pages.add(P); if (notionOk(P)) NT.queueItem(P.id, T.id, it.id);
+    }
+    pages.forEach((P) => commit(P)); NT.kick?.(100);
+    toast(`${xs.length} ${xs.length === 1 ? 'tarefa mudada' : 'tarefas mudadas'}`);
+  };
+  openSheet(draw, {
+    click(e, redraw) {
+      const d = e.target.closest('button')?.dataset; if (!d) return;
+      if (d.bkw) { what = d.bkw; const q = S.cfg.props.find((x) => 'p:' + x.id === what); val = what === 'cat' ? S.cfg.cats[0]?.id : q && q.type !== 'check' ? '' : '1'; redraw(); }
+      else if (d.bkv != null) { val = String(d.bkv); redraw(); }
+      else if (d.bkcat) { val = d.bkcat; redraw(); }
+      else if (d.bkopt != null) { val = d.bkopt; redraw(); }
+      else if ('bkgo' in d) { apply(); closeSheet(); render(); }
+    },
+    input(e) { if ('bkin' in e.target.dataset) val = e.target.value; },
+  });
 }
 function itemSheet(p, tid, iid) {
   const t = findTile(p, tid), it = t?.items.find((x) => x.id === iid);
@@ -2740,7 +2969,7 @@ function itemSheet(p, tid, iid) {
     ${it.np && Object.keys(it.np).length ? `<details class="help npv"><summary>No Notion (da última vez que trouxe)</summary><div class="props">${Object.entries(it.np).map(([k, v]) => `<label>${esc(k)}<span>${esc(v || '—')}</span></label>`).join('')}</div></details>` : ''}
     <p class="muted">${NT.ready() && !isT(p) ? (it.nid ? 'No Notion ✓' : 'Vai para o Notion') : ''}</p>
     ${GC.linked() && !isT(p) ? `<div class="chips"><button data-gsend>${it.gev ? '<i class="gdot" style="background:#4a7"></i>Ver evento no Google Agenda' : 'Enviar para o Google Agenda…'}</button></div>` : ''}
-    <div class="chips">${p.kind === 'd' ? '<button data-mig>Levar para amanhã</button>' : ''}<button class="danger" data-idel>Apagar</button></div>`;
+    <div class="chips">${p.kind === 'd' ? '<button data-mig>Levar para amanhã</button>' : ''}<button data-ibulk>Mudar todas desta lista…</button><button class="danger" data-idel>Apagar</button></div>`;
   };
   const set = () => { commitSoon(p); };
   openSheet(draw, {
@@ -2771,6 +3000,7 @@ function itemSheet(p, tid, iid) {
       }
       else if (d.icat) it.cat = d.icat;
       else if ('mig' in d) { closeSheet(); migrate(p, t, it); render(); return; }
+      else if ('ibulk' in d) { const w = showingTile(p, t.id); closeSheet(); setTimeout(() => bulkSheet(w.p, w.t), 30); return; }
       else if ('idel' in d) { SHEET.onClose = null; closeSheet(); removeItem(p, t, it); render(); return; }
       else return;
       set(); redraw();
@@ -3113,14 +3343,24 @@ function toast(msg, action, fn) {
 
 // ---------------- eventos ----------------
 view.addEventListener('click', async (e) => {
-  const b = e.target.closest('button,[data-go],[data-moodpick],b[data-cnt]');
+  const b = e.target.closest('button,[data-go],[data-moodpick],b[data-cnt],.wd[data-calday]');
   if (!b) return;
   const d = b.dataset;
   const tEl = b.closest('[data-tile]'), lt = tEl && cur ? findTile(cur, tEl.dataset.tile) : null;
   const L = lt ? tgt(cur, lt) : null, t = L?.t || null;
-  const itEl = b.closest('[data-item]'), it = itEl && t?.items ? t.items.find((x) => x.id === itEl.dataset.item) : null;
+  const itEl = b.closest('[data-item]');
+  let it = itEl && t?.items ? t.items.find((x) => x.id === itEl.dataset.item) : null;
+  if (itEl?.dataset.src && R.view === 'page') { // item de "todas as tarefas dos dias": age na lista de origem
+    const [pid, tid] = itEl.dataset.src.split('|'), P2 = S.pages[pid], T2 = P2 && findTile(P2, tid), it2 = T2?.items.find((x) => x.id === itEl.dataset.item);
+    if (it2) return pageClick(b, d, T2, it2, P2, lt);
+  }
 
   if (d.go) { go(d.go); return; }
+  if (d.sres) { // resultado da busca: abre a página e a tarefa
+    const [pid, tid, iid] = d.sres.split('|'), P = S.pages[pid], h = pageHref(P);
+    if (h) { location.hash = h; setTimeout(() => itemSheet(S.pages[pid], tid, iid), 200); } else itemSheet(P, tid, iid);
+    return;
+  }
   if (d.calday) { const tid = b.closest('[data-tile]')?.dataset.tile; daySheet(d.calday, tid ? findTile(cur, tid) : null); return; }
   if (d.envopen) { const t = findTile(cur, d.envopen); if (t) openLetter(t); return; }
   if (d.envclose) { LETTER_OPEN.delete(d.envclose); render(); return; }
@@ -3128,6 +3368,9 @@ view.addEventListener('click', async (e) => {
   if (d.calnew) { eventSheet(d.calnew, null, () => { closeSheet(); render(); }); return; }
   if (d.dstog2) { const [pid, tid, iid] = d.dstog2.split('|'); const p2 = S.pages[pid], t2 = p2 && findTile(p2, tid), it = t2?.items.find((x) => x.id === iid); if (it && !catOf(it.cat).fix) { it.done = !it.done; it.doneAt = it.done ? today() : ''; commit(p2); NT.queueItem(p2.id, t2.id, it.id); render(); } return; }
   if ('edit' in d) { editing = !editing; render(); return; }
+  if ('pendall' in d) { const xs = pendingPast(); bringToToday(xs); toast(`${xs.length} ${xs.length === 1 ? 'trazida' : 'trazidas'} para hoje`); render(); return; }
+  if ('pendpick' in d) return pendSheet();
+  if ('pendno' in d) { try { localStorage.setItem('ponto:pendok', today()); } catch (e2) {} render(); return; }
   if ('nohint' in d) { sessionStorage.setItem('ponto:nohint', 1); render(); return; }
   if (d.nav) {
     const n = +d.nav;
@@ -3167,8 +3410,8 @@ function pageClick(b, d, t, it, dp = cur, lt = t) {
     saveMarks(); refreshTile(lt.id); return;
   }
   if (d.wtog) {
-    const [k, tid, iid] = d.wtog.split('|');
-    const dp2 = S.pages['d-' + k], lt2 = dp2 && findTile(dp2, tid), x = lt2?.items.find((i) => i.id === iid);
+    const [k, tid, iid, pid] = d.wtog.split('|');
+    const dp2 = S.pages[pid || 'd-' + k], lt2 = dp2 && findTile(dp2, tid), x = lt2?.items.find((i) => i.id === iid);
     if (x && !catOf(x.cat).fix) { setDone(dp2, lt2, x, !x.done); refreshTile(lt.id); }
     return;
   }
@@ -3270,10 +3513,10 @@ async function autoPull(force = false, only = '') {
   const shouldRun = (c) => {
     if (force) return true;
     const every = 15, at = st[c.id]?.at; // sempre: ao abrir o app e a cada 15 minutos
-    if (!AP_OPENED.has(c.id)) return !at || now - at > 15000; // ao abrir o app (ou voltar para ele)
+    if (!AP_OPENED.has(c.id)) return true; // ao abrir o app, atualizar a página ou voltar para ele
     return every > 0 && (!at || now - at >= every * 60000);
   };
-  const due = NT.conns().filter((c) => c.autoPull?.on && c.schema && (!only || c.id === only) && shouldRun(c));
+  const due = NT.conns().filter((c) => c.autoPull?.on && (!only || c.id === only) && shouldRun(c));
   if (!due.length) return;
   apBusy = true;
   let changed = 0;
@@ -3281,7 +3524,9 @@ async function autoPull(force = false, only = '') {
     AP_OPENED.add(c.id);
     const [x, y] = apRange(c.autoPull.range || 'semana');
     try {
+      if (!c.schema) await NT.loadSchema(c, false);
       const r = await NT.pull(c, x, y, { days: (k) => getPage('d', k) }, c.pullConds);
+      if (r.added || r.updated) toast(`Do Notion: ${r.added ? `${r.added} ${r.added === 1 ? 'nova' : 'novas'}` : ''}${r.added && r.updated ? ', ' : ''}${r.updated ? `${r.updated} ${r.updated === 1 ? 'atualizada' : 'atualizadas'}` : ''}`);
       const n = (r.added || 0) + (r.updated || 0); changed += n;
       st[c.id] = { at: Date.now(), n, undated: r.undated || 0 };
     } catch (err) { st[c.id] = { at: Date.now(), err: err.message }; }
@@ -3292,8 +3537,27 @@ async function autoPull(force = false, only = '') {
   if (force && only) toast(changed ? `${changed} tarefas trazidas do Notion` : 'Nada novo no Notion');
 }
 const AP_OPENED = new Set();
-setTimeout(() => autoPull(), 4000);
-setInterval(() => { if (!document.hidden) autoPull(); }, 5 * 60000);
+/** Versões antigas às vezes punham tarefas trazidas dentro de grades ligadas (que não mostram os próprios itens): devolve-as para a lista da página. */
+function rescueLinked() {
+  try { if (localStorage.getItem('ponto:rescue1')) return; } catch (e) { return; }
+  let n = 0;
+  for (const p of Object.values(S.pages)) {
+    if (!p || p.del || !p.tiles) continue;
+    const hidden = p.tiles.filter((t) => (t.link || t.rtid) && t.type === 'lista' && (t.items || []).length);
+    if (!hidden.length) continue;
+    let dst = p.tiles.find((x) => x.type === 'lista' && !x.link && !x.rtid && !x.from);
+    if (!dst) { dst = tile('lista', { title: 'Tarefas', showTitle: false }); p.tiles.unshift(dst); }
+    for (const t of hidden) { n += t.items.length; dst.items.push(...t.items); t.items = []; }
+    delete p.virtual; savePage(p);
+  }
+  try { localStorage.setItem('ponto:rescue1', '1'); } catch (e) {}
+  if (n) { toast(`${n} ${n === 1 ? 'tarefa escondida voltou' : 'tarefas escondidas voltaram'} para as listas`); render(); }
+}
+setTimeout(() => { try { rescueLinked(); } catch (e) { console.warn(e); } }, 2500);
+// ao abrir: tenta logo e mais algumas vezes, até a conexão com o Notion estar pronta (cada banco roda uma vez por abertura)
+[1200, 4000, 10000, 25000].forEach((ms) => setTimeout(() => autoPull(), ms));
+on('change', (k) => { if (k === 'cfg' || k === 'all') setTimeout(() => autoPull(), 800); });
+setInterval(() => { if (!document.hidden) autoPull(); }, 60000); // confere a cada minuto se já deu 15
 let apHiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { apHiddenAt = Date.now(); return; }
@@ -3304,7 +3568,8 @@ function pullSheet(opts = {}) {
   const [a, b] = pullBounds();
   let from = ymd(a), to = ymd(b), busy = false, msg = '';
   let conn = opts.conn || (opts.tile ? NT.connFor(opts.tile) : NT.connById(S.cfg.notion.def) || NT.conns()[0]);
-  let dest = opts.tile ? 'grade' : 'dias';
+  // uma fonte só: a tarefa mora no dia dela; só numa folha (sem data) entra na própria grade
+  const dest = opts.tile && opts.page?.kind === 'p' ? 'grade' : 'dias';
   const PC = () => (conn.pullConds ||= { join: 'e', list: [] });
   const pcondsHTML = () => {
     const pc = PC(), cols = Object.entries(conn.schema).filter(([, ty]) => NT.PULL_TYPES.includes(ty));
@@ -3324,10 +3589,10 @@ function pullSheet(opts = {}) {
       <div class="row"><button class="lk" data-pcadd>+ condição numa coluna do Notion</button>${pc.list.length > 1 ? seg('pcj', pc.join, [['e', 'Todas valem'], ['ou', 'Basta uma']]) : ''}</div>
       <p class="muted">${pc.list.length ? 'Ficam guardados e valem também para o trazer sozinho.' : 'Ex.: só o que tem a caixinha “Ponto” marcada.'}</p>`;
   };
-  // ① o quê  ② filtros  ③ propriedades  ④ para onde
-  let what = 'semana', undated = true, preview = null;
+  // ① o quê  ② filtros  ③ propriedades  ④ para onde — com prévia automática do que vai chegar
+  let what = 'semana', undated = false, pv = null, pvKey = '', pvBusy = false;
   const RANGES = [['hoje', 'Hoje'], ['semana', 'Esta semana'], ['7dias', 'Próximos 7 dias'], ['mes', 'Este mês'], ['entre', 'Entre datas'], ['tudo', 'Tudo']];
-  const span = () => (what === 'tudo' ? [null, null] : what === 'entre' ? [from, to] : apRange(what));
+  const span = () => (what === 'tudo' ? [null, null] : what === 'entre' ? [from <= to ? from : to, from <= to ? to : from] : apRange(what));
   const PULLF = NT.MAP_FIELDS().filter(([f]) => !['source', 'day'].includes(f));
   const colRows = () => Object.entries(conn.schema || {}).filter(([k, ty]) => ty !== 'title' && k !== 'ID Ponto' && !['button', 'people', 'files', 'created_by', 'last_edited_by', 'verification'].includes(ty)).map(([k, ty]) => {
     const mp = (conn.map || []).find((m) => m.prop === k && m.dir !== 'out');
@@ -3337,44 +3602,80 @@ function pullSheet(opts = {}) {
   }).join('');
   const mapSum = () => { const ms = (conn.map || []).filter((m) => m.prop && m.dir !== 'out' && conn.schema?.[m.prop]); return ms.length ? ms.map((m) => `${m.prop} → ${(NT.MAP_FIELDS().find(([f]) => f === m.f) || [, m.f])[1].replace(/ \(.*\)/, '')}`).join(' · ') : 'Só o nome da tarefa'; };
   const nCond = () => (conn?.pullConds?.list || []).filter((q) => q.prop).length;
-  const draw = () => `<div class="shh"><h3>Trazer do Notion</h3><button class="lk" data-close>fechar</button></div>
-    ${!opts.tile && NT.conns().length > 1 ? `<p class="lab">Banco</p>${seg('pconn', conn?.id, NT.conns().map((c) => [c.id, esc(c.name)]))}` : `<p class="muted">De: <b>${esc(conn?.name || '—')}</b></p>`}
+  // "se no Notion a coluna X é Y → no Ponto o símbolo é Z" (regras ao trazer)
+  const symRules = () => (conn.rules ||= []).filter((r) => r.dir === 'in' && r.f === 'cat');
+  const symCols = () => Object.entries(conn.schema || {}).filter(([, ty]) => ['select', 'status', 'multi_select', 'checkbox', 'rich_text', 'formula', 'relation'].includes(ty)).map(([k]) => k);
+  const symRow = (r) => {
+    const ty = conn.schema?.[r.prop], opts = conn.info?.[r.prop]?.opts || [];
+    const val = !r.prop ? '' : ty === 'checkbox' ? `<select data-srv><option value="sim"${r.val !== 'não' ? ' selected' : ''}>marcada</option><option value="não"${r.val === 'não' ? ' selected' : ''}>desmarcada</option></select>`
+      : opts.length ? `<select data-srv><option value="">escolher…</option>${opts.map((o) => `<option${o === r.val ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>` : `<input data-srv value="${esc(r.val || '')}" placeholder="valor">`;
+    const k = catOf(r.av);
+    return `<div class="srule" data-sr="${r.id}"><div class="srl"><span class="muted">Se</span><select data-srp aria-label="Coluna do Notion"><option value="">coluna…</option>${symCols().map((c2) => `<option${c2 === r.prop ? ' selected' : ''}>${esc(c2)}</option>`).join('')}</select>${r.prop ? `<span class="muted">for</span>${val}` : ''}</div>
+      <div class="srl"><span class="muted">→ símbolo</span><span class="sym">${svg(k.shape, k.color, false, 16)}</span><select data-srs aria-label="Símbolo no Ponto">${S.cfg.cats.map((c2) => `<option value="${c2.id}"${c2.id === r.av ? ' selected' : ''}>${esc(c2.name)}</option>`).join('')}</select><button class="ib sm" data-srdel aria-label="Tirar">×</button></div></div>`;
+  };
+  const symSum = () => { const rs = symRules().filter((r) => r.prop); return rs.length ? rs.map((r) => `${r.prop} = ${r.val === 'não' ? 'desmarcada' : r.val === 'sim' && conn.schema?.[r.prop] === 'checkbox' ? 'marcada' : r.val} → ${catOf(r.av).name}`).join(' · ') : 'Sem regra: vale a coluna Categoria, se houver, ou o primeiro símbolo'; };
+  const dateCols = () => Object.keys(conn?.schema || {}).filter((k) => conn.schema[k] === 'date');
+  const ownList = (x) => x && x.type === 'lista' && !x.link && !x.rtid && !x.from;
+  const target = () => (dest === 'grade' && opts.tile ? { tile: opts.tile, page: opts.page } : { days: (k) => getPage('d', k), pick: (pg) => (opts.page && pg.id === opts.page.id && ownList(opts.tile) ? opts.tile : null) });
+  const keyNow = () => JSON.stringify([conn?.id, what, span(), undated, conn?.pullConds, conn?.map, conn?.rules, conn?.pullDate, dest]);
+  const loadPv = () => {
+    const k = keyNow(); if (pvBusy || k === pvKey || !conn?.schema) return;
+    pvBusy = true; pvKey = k; const me = SHEET;
+    const [x, y] = span();
+    NT.pull(conn, x, y, target(), conn.pullConds, { undated: what === 'tudo' || undated ? today() : '', dry: true })
+      .then((r) => { pv = r; }).catch((err) => { pv = { err: err.message }; })
+      .finally(() => { pvBusy = false; if (SHEET === me) { SHEET.redraw(); if (keyNow() !== pvKey) loadPv(); } });
+  };
+  const pvHTML = () => {
+    if (!conn?.schema) return '';
+    if (pvBusy && !pv) return '<div class="pv"><p class="muted">Vendo o que tem no Notion…</p></div>';
+    if (!pv) return '';
+    if (pv.err) return `<div class="pv err"><p>Notion: ${esc(pv.err)}</p></div>`;
+    if (!pv.total) return `<div class="pv"><p><b>Nada para trazer</b> com essas escolhas.${nCond() ? ' Confira os filtros.' : ''}</p></div>`;
+    const more = pv.total - pv.preview.length;
+    return `<div class="pv${pvBusy ? ' busy' : ''}"><p><b>${pv.total} ${pv.total === 1 ? 'tarefa' : 'tarefas'}</b> · ${pv.added} ${pv.added === 1 ? 'nova' : 'novas'} · ${pv.updated} já no Ponto</p>
+      <ul>${pv.preview.slice(0, 8).map((x) => `<li${x.done ? ' class="dn"' : ''}><i class="sym">${svg(catOf(x.cat).shape, catOf(x.cat).color, !!x.done, 14)}</i><span>${esc(x.text)}</span><small>${x.day ? fmtShort(x.day) : 'sem data'}${x.isNew ? '' : ' · já tem'}</small></li>`).join('')}</ul>
+      ${pv.total > 8 ? `<p class="muted">e mais ${pv.total - 8}${more > 0 ? '' : ''}.</p>` : ''}</div>`;
+  };
+  const draw = () => {
+    setTimeout(loadPv, 0);
+    const dc = dateCols(), cur = NT.dateColOf(conn || {})[0];
+    return `<div class="shh"><h3>Trazer do Notion</h3><button class="lk" data-close>fechar</button></div>
+    ${!opts.tile && NT.conns().length > 1 ? seg('pconn', conn?.id, NT.conns().map((c) => [c.id, esc(c.name)])) : `<p class="muted">De: <b>${esc(conn?.name || '—')}</b></p>`}
     ${!conn ? '<p class="muted">Conecte um banco em Ajustes › Notion.</p>' : `
     <p class="step"><span>1</span>O quê</p>
     ${seg('pwhat', what, RANGES)}
     ${what === 'entre' ? `<div class="pit"><div class="dates"><label><small>de</small><input type="date" data-pf value="${from}"></label><label><small>até</small><input type="date" data-pt value="${to}"></label></div></div>` : ''}
-    ${what !== 'tudo' ? tog('pund', undated, 'Incluir as que não têm data') : '<p class="muted">Traz todas as tarefas do banco. Antes, mostra quantas são e pede confirmação.</p>'}
+    ${what !== 'tudo' ? (dc.length > 1 ? `<label class="srow"><span>Pela data em</span><select data-pdate>${dc.map((k) => `<option${k === cur ? ' selected' : ''}>${esc(k)}</option>`).join('')}</select></label>` : dc.length ? `<p class="muted">Pela coluna de data <b>${esc(cur)}</b>.</p>` : '<p class="muted warn">Este banco não tem coluna de data: escolha “Tudo”.</p>') : ''}
+    ${what !== 'tudo' ? tog('pund', undated, 'Também as que não têm data', undated ? 'Vão para o dia de hoje.' : '') : ''}
     <p class="step"><span>2</span>Filtros do Notion</p>
-    ${conn.schema ? fold('pf:' + conn.id, fsum(nCond() ? `${nCond()} ${nCond() === 1 ? 'filtro' : 'filtros'}` : 'Sem filtro', nCond() > 1 ? (PC().join === 'ou' ? 'basta um valer' : 'todos valem') : 'toque para escolher colunas e valores'), pcondsHTML(), false, 'sub') : ''}
-    <p class="step"><span>3</span>Propriedades que vêm para o Ponto</p>
-    ${conn.schema ? fold('pm:' + conn.id, fsum('Nome → texto da tarefa', mapSum()), colRows() + '<p class="muted">Vale também para o trazer sozinho. Colunas com o mesmo nome de uma propriedade sua vêm sozinhas.</p>', false, 'sub') : ''}
-    <p class="step"><span>4</span>Para onde</p>
-    ${opts.tile ? seg('pdest', dest, [['grade', 'Nesta grade'], ['dias', 'No dia de cada tarefa']]) : ''}
-    <p class="muted">${dest === 'grade' && opts.tile ? 'Tudo entra nesta grade.' : 'Cada tarefa vai para o dia dela' + (undated || what === 'tudo' ? '; as sem data, para hoje.' : '.')}</p>
-    <div class="pgo"><button class="btn" data-pcount>Ver quantas</button><button class="btn prim" data-pgo>Trazer</button></div>
-    <p class="msg">${busy ? 'Trazendo…' : esc(msg)}</p>
-    <div class="apbox">${tog('papon', conn.autoPull?.on, 'Trazer sozinho deste banco', 'Ao abrir o app e a cada 15 minutos, com os filtros e propriedades acima.')}${conn.autoPull?.on ? seg('paprange', conn.autoPull.range || 'semana', AP_RANGES) : ''}</div>`}`;
-  const target = () => (dest === 'grade' && opts.tile ? { tile: opts.tile, page: opts.page } : { days: (k) => getPage('d', k) });
-  const count = async () => { const [x, y] = span(); return NT.pull(conn, x, y, target(), conn.pullConds, { undated: what === 'tudo' || undated ? today() : '', dry: true }); };
-  const countMsg = (r) => (r.total ? `${r.total} no Notion: ${r.added} ${r.added === 1 ? 'nova' : 'novas'}, ${r.updated} já no Ponto (${r.updated === 1 ? 'é atualizada' : 'são atualizadas'})${r.undated ? `, ${r.undated} sem data` : ''}.` : 'Nada no Notion com essas escolhas.' + (nCond() ? ' Confira os filtros.' : ''));
+    ${fold('pf:' + conn.id, fsum(nCond() ? `${nCond()} ${nCond() === 1 ? 'filtro' : 'filtros'}` : 'Sem filtro', nCond() > 1 ? (PC().join === 'ou' ? 'basta um valer' : 'todos valem') : 'toque para escolher colunas e valores'), conn.schema ? pcondsHTML() : '', false, 'sub')}
+    <p class="step"><span>3</span>O que vem de cada tarefa</p>
+    ${fold('pm:' + conn.id, fsum('Nome → texto da tarefa', mapSum()), colRows() + '<p class="muted">Vale também para o trazer sozinho.</p>', false, 'sub')}
+    ${fold('ps:' + conn.id, fsum('Símbolo', symSum()), symRules().map(symRow).join('') + '<button class="lk" data-sradd>+ regra de símbolo</button><p class="muted">Vale a primeira que bater. Também para o trazer sozinho.</p>', false, 'sub')}
+    <p class="muted wherenote">${dest === 'grade' ? 'Como esta é uma folha sem data, as tarefas entram nesta grade.' : `Cada tarefa vai para a lista do dia dela${undated || what === 'tudo' ? ' (as sem data, para hoje)' : ''}. Qualquer lista que mostre “todas as tarefas dos dias” também as mostra.`}</p>
+    ${pvHTML()}
+    <button class="btn prim wide" data-pgo${!pv?.total || busy ? ' disabled' : ''}>${busy ? 'Trazendo…' : pv?.total ? `Trazer ${pv.total} ${pv.total === 1 ? 'tarefa' : 'tarefas'}` : 'Trazer'}</button>
+    ${msg ? `<p class="msg">${esc(msg)}</p>` : ''}
+    <div class="apbox">${tog('papon', conn.autoPull?.on, 'Trazer sozinho deste banco', 'Ao abrir o app e a cada 15 minutos, do período abaixo, com os filtros acima.')}${conn.autoPull?.on ? seg('paprange', conn.autoPull.range || 'semana', AP_RANGES) : ''}</div>`}`;
+  };
   const run = async (redraw) => {
-    if (busy || !conn) return;
-    let [x, y] = span(); if (x && y && x > y) [x, y] = [y, x];
+    if (busy || !conn || !pv?.total) return;
+    const [x, y] = span();
+    if (what === 'tudo') {
+      if (!confirm(`Importar tudo do banco “${conn.name}”: ${pv.total} tarefas (${pv.added} novas, ${pv.updated} já no Ponto). Continuar?`)) return;
+      const w = prompt(`Vão ser importadas ${pv.total} tarefas. Para confirmar, escreva CONFIRMAR`);
+      if (String(w || '').trim().toUpperCase() !== 'CONFIRMAR') { msg = 'Nada foi importado.'; redraw(); return; }
+    }
     busy = true; msg = ''; redraw();
     try {
-      if (what === 'tudo') {
-        const c0 = await count();
-        busy = false; redraw();
-        if (!c0.total) { msg = countMsg(c0); redraw(); return; }
-        if (!confirm(`Importar tudo do banco “${conn.name}”: ${c0.total} tarefas (${c0.added} novas, ${c0.updated} já no Ponto). Continuar?`)) return;
-        const w = prompt(`Vão ser importadas ${c0.total} tarefas. Para confirmar, escreva CONFIRMAR`);
-        if (String(w || '').trim().toUpperCase() !== 'CONFIRMAR') { msg = 'Nada foi importado.'; redraw(); return; }
-        busy = true; redraw();
-      }
       const tg = target();
       const r = await NT.pull(conn, x, y, tg, conn.pullConds, { undated: what === 'tudo' || undated ? today() : '' });
       if (tg.tile) commit(opts.page);
-      msg = (r.added || r.updated ? `${r.added} ${r.added === 1 ? 'nova' : 'novas'} · ${r.updated} ${r.updated === 1 ? 'atualizada' : 'atualizadas'}.` : r.total ? `Nada novo (${r.total} já estavam iguais).` : 'Nada no Notion com essas escolhas.' + (nCond() ? ' Confira os filtros.' : '')) + (r.undated && !tg.tile ? ` ${r.undated === 1 ? 'A sem data foi' : `As ${r.undated} sem data foram`} para hoje.` : '');
+      const ot = opts.tile;
+      if (ot && ot.type === 'lista' && !ot.from && !ot.link && !(ot.items || []).length && ['w', 'm', 'y', 'r'].includes(opts.page?.kind)) { ot.from = 'dias'; commit(opts.page); toast('Esta grade agora mostra as tarefas dos dias'); }
+      msg = (r.added || r.updated ? `Pronto: ${r.added} ${r.added === 1 ? 'nova' : 'novas'}, ${r.updated} ${r.updated === 1 ? 'atualizada' : 'atualizadas'}.` : `Nada novo: as ${r.total} já estavam iguais.`) + (r.undated && !tg.tile ? ` ${r.undated === 1 ? 'A sem data foi' : `As ${r.undated} sem data foram`} para hoje.` : '');
+      pvKey = ''; // a prévia muda (as novas agora "já têm")
     } catch (err) { msg = 'Notion: ' + err.message; }
     busy = false; redraw(); render();
   };
@@ -3384,25 +3685,32 @@ function pullSheet(opts = {}) {
       if (d.pconn) { conn = NT.connById(d.pconn); redraw(); }
       else if (d.papon) { (conn.autoPull ||= {}).on = d.papon === '1'; saveCfg(); redraw(); if (conn.autoPull.on) { toast('Trazer automático ligado'); autoPull(true, conn.id); } }
       else if (d.paprange) { (conn.autoPull ||= {}).range = d.paprange; saveCfg(); redraw(); }
-      else if (d.pdest) { dest = d.pdest; redraw(); }
       else if ('pcadd' in d) { PC().list.push({ prop: '', op: '=', val: '' }); saveCfg(); redraw(); }
       else if (d.pcdel != null) { PC().list.splice(+d.pcdel, 1); saveCfg(); redraw(); }
       else if (d.pcj) { PC().join = d.pcj; saveCfg(); redraw(); }
       else if (d.pcrel != null) { const q = PC().list[+d.pcrel]; NT.relPages(conn, q.prop).then(() => SHEET && redraw()).catch((err) => toast('Notion: ' + err.message)); }
       else if (d.pwhat) { what = d.pwhat; msg = ''; redraw(); }
+      else if ('sradd' in d) { (conn.rules ||= []).push({ id: uid(), dir: 'in', f: 'cat', prop: '', val: '', av: S.cfg.cats[0]?.id }); FOLD.set('ps:' + conn.id, true); saveCfg(); redraw(); }
+      else if ('srdel' in d) { const id = e.target.closest('[data-sr]').dataset.sr; conn.rules = conn.rules.filter((r) => r.id !== id); saveCfg(); redraw(); }
       else if (d.pund) { undated = d.pund === '1'; redraw(); }
       else if ('pgo' in d) run(redraw);
-      else if ('pcount' in d) { if (busy) return; busy = true; msg = ''; redraw(); count().then((r) => { msg = countMsg(r); }).catch((err) => { msg = 'Notion: ' + err.message; }).finally(() => { busy = false; redraw(); }); }
+
     },
     input(e) {
       const d = e.target.dataset;
       if (d.pcv != null && e.target.tagName === 'INPUT') { PC().list[+d.pcv].val = e.target.value; cfgSoon(); return; }
+      if (d.srv != null && e.target.tagName === 'INPUT') { const R = conn.rules.find((r) => r.id === e.target.closest('[data-sr]').dataset.sr); if (R) { R.val = e.target.value; cfgSoon(); } return; }
       if ('pf' in d && isDate(e.target.value)) from = e.target.value;
       else if ('pt' in d && isDate(e.target.value)) to = e.target.value;
     },
     change(e, redraw) {
       const d = e.target.dataset, L = PC().list;
+      if (d.pf != null || d.pt != null) { redraw(); return; }
       if (e.target.tagName !== 'SELECT') return;
+      if (d.pdate != null) { conn.pullDate = e.target.value; saveCfg(); redraw(); return; }
+      const sr = e.target.closest('[data-sr]'), R = sr && conn.rules.find((r) => r.id === sr.dataset.sr);
+      if (R) { if (d.srp != null) { R.prop = e.target.value; R.val = conn.schema?.[R.prop] === 'checkbox' ? 'sim' : ''; } else if (d.srv != null) R.val = e.target.value; else if (d.srs != null) R.av = e.target.value; saveCfg(); redraw(); return; }
+      if (d.pf != null || d.pt != null) { redraw(); return; }
       if (d.pmap != null) { // coluna do Notion → campo do Ponto (ao trazer)
         const col = d.pmap, f = e.target.value, ms = (conn.map ||= []), mp = ms.find((m) => m.prop === col && m.dir !== 'out');
         if (!f) { if (mp) { if (mp.dir === 'both') mp.dir = 'out'; else ms.splice(ms.indexOf(mp), 1); } }
@@ -3511,7 +3819,7 @@ function plHTML(L) {
     <div class="row">${seg('plart', L.art === 'esta' ? 'esta' : 'este', [['este', 'Este'], ['esta', 'Esta']])}<span class="muted grow">Atalho: “${periodLabel(L)}”</span></div>
     ${pitems(L).concat((L.items || []).filter((x) => !(isDate(x.start) && isDate(x.end)))).map((x) => `<div class="pit${pcurrent(L)?.id === x.id ? ' now' : ''}" data-pi="${x.id}"><div class="er"><input data-piname value="${esc(x.name || '')}" placeholder="Nome (ex.: 2027.1)" aria-label="Nome do período">${pcurrent(L)?.id === x.id ? '<span class="tagnow">agora</span>' : ''}<button class="ib sm" data-pidel aria-label="Apagar período">×</button></div><div class="dates"><label><small>começa</small><input type="date" data-pis value="${x.start || ''}"></label><label><small>termina</small><input type="date" data-pie value="${x.end || ''}"></label></div></div>`).join('')}
     <div class="chips"><button data-piadd>+ período</button>${pitems(L).length ? `<a class="btn" href="#periodo/${L.id}">Abrir</a>` : ''}</div>
-    <p class="muted">${L.tpl ? 'Os períodos novos nascem com o modelo desta lista.' : 'Para escolher as grades dos períodos, monte uma página de período e use lápis › “Usar como modelo”.'}</p>
+    <p class="muted">${L.tpl ? 'Os períodos novos nascem com o modelo desta lista.' : 'Para escolher as grades dos períodos, abra um período, toque no lápis e em “Usar como modelo de…”.'}</p>
     <div class="rowend"><button class="lk" data-plarch>arquivar lista</button></div>`)}</div>`;
 }
 const TMR = new Map();
@@ -3538,7 +3846,7 @@ function rotinasHTML() {
     return `<div class="rot" data-rot="${r.id}">${fold('rot:' + r.id, fsum(esc(r.name || 'Rotina sem nome'), `${esc(whenSummary(r))} · ${n} ${n === 1 ? 'item' : 'itens'}`), `
     <div class="er"><input data-rotname value="${esc(r.name || '')}" placeholder="Nome (ex.: RG)" aria-label="Nome da rotina"><button class="ib sm" data-rotdel aria-label="Apagar rotina">×</button></div>
     <button class="whenb" data-rotwhen><span>Quando acontece</span><b>${esc(whenSummary(r))}</b></button>
-    <p class="lab">Itens, na ordem</p>${seg('rotls', ls, [['check', 'Caixinha'], ['simbolos', 'Símbolos'], ['numeros', 'Números'], ['bullets', 'Marcadores']])}
+    <p class="lab">Itens, na ordem</p><div class="srow"><span class="muted">Marcar com</span>${seg('rotls', ls, [['check', 'Caixinha'], ['simbolos', 'Símbolos'], ['numeros', 'Números'], ['bullets', 'Marcadores']])}</div>
     ${(r.items || []).map((ri, j) => `<div class="er ri" data-ri="${ri.id}">${ls === 'simbolos' ? `<button class="sym" data-ricat aria-label="Trocar símbolo">${svg(catOf(ri.cat).shape, catOf(ri.cat).color, false, 18)}</button>` : `<span class="sym rin" aria-hidden="true">${ls === 'numeros' ? `<span class="num">${j + 1}.</span>` : ls === 'bullets' ? BULLET : CHECK(false)}</span>`}<input data-ritext value="${esc(ri.text || '')}" placeholder="Item" aria-label="Item">${(r.show || 'nada') !== 'nada' ? `<select class="riwd" data-riwd aria-label="Dia em que precisa ser feito"><option value="">${(r.group || 'dia') === 'dia' ? 'o dia' : '—'}</option>${rtWds(r).map((j2) => `<option value="${j2}"${String(ri.wd ?? '') === String(j2) ? ' selected' : ''}>${DIAS3[j2]}</option>`).join('')}</select>` : ''}${j ? '<button class="ib sm" data-riup aria-label="Subir">↑</button>' : ''}<button class="ib sm" data-ridel aria-label="Tirar">×</button></div>`).join('')}
     <button class="lk" data-riadd>+ item</button>
     ${fold('rotx:' + r.id, fsum('Como aparece', how), `<p class="lab">Mesma lista</p>${seg('rotgrp', r.group || 'dia', [['dia', 'Cada dia tem a sua'], ['semana', 'Dias da mesma semana'], ['mes', 'Dias do mesmo mês'], ...PLISTS().map((L) => ['pper:' + L.id, 'Dias do mesmo período (' + esc(L.name || 'Períodos') + ')'])])}
@@ -3984,6 +4292,7 @@ function authMsg(e) {
 }
 
 view.addEventListener('input', (e) => {
+  if (e.target.matches('[data-sq2]')) { SQ = e.target.value; clearTimeout(e.target._t); e.target._t = setTimeout(() => { const box = view.querySelector('#sres'); if (box) box.innerHTML = searchResultsHTML(); }, 120); return; }
   const el = e.target, d = el.dataset;
   if (R.view === 'page') {
     const tEl = el.closest('[data-tile]'), lt = tEl && findTile(cur, tEl.dataset.tile), L = lt && tgt(cur, lt);
@@ -4096,7 +4405,9 @@ view.addEventListener('keydown', (e) => {
   if (el.matches('[data-addin]')) {
     e.preventDefault();
     const text = el.value.trim(); if (!text) return;
-    const lt = findTile(cur, el.closest('[data-tile]').dataset.tile), L = tgt(cur, lt);
+    const lt = findTile(cur, el.closest('[data-tile]').dataset.tile);
+    let L = tgt(cur, lt);
+    if (lt.from === 'dias') { const days = pageDays(cur), k = days.includes(today()) ? today() : days[0], dp = getPage('d', k); L = { p: dp, t: dayList(dp) }; } // entra na lista do dia
     addItem(L.p, L.t, text, L.t.addCat || S.cfg.cats[0]?.id, lt.rday && lt.rday !== 'todas' && !lt.flt?.due ? { ...(lt.flt || {}), due: 'pagina' } : lt.flt);
     refreshTile(lt.id);
     view.querySelector(`[data-tile="${lt.id}"] .addin`)?.focus();

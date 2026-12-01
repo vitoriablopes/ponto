@@ -104,10 +104,26 @@ As tarefas com data no período vão para as páginas dos dias; o que já existe
 - No "Trazer…", vêm também as tarefas sem data nenhuma: vão para o dia de hoje, ou para a grade escolhida em "Onde colocar". O trazer automático continua trazendo só as que têm data no período.
 - Se nada vier, confira as condições em "Só o que no Notion…" do Trazer…: elas também valem para o trazer automático.
 
-## Trazer…, em quatro passos
-1. **O quê:** hoje, esta semana, próximos 7 dias, este mês, entre datas ou tudo. Há também a opção de incluir as tarefas sem data.
+## Trazer…
+1. **O quê:** hoje, esta semana, próximos 7 dias, este mês, entre datas ou tudo.
+   - O período é filtrado por **uma** coluna de data, que aparece na tela e dá para trocar. Por padrão é a ligada à Data.
+   - As tarefas sem data só vêm se você ligar "Também as que não têm data"; elas vão para hoje.
 2. **Filtros do Notion:** condições nas colunas, valendo todas ou basta uma.
-3. **Propriedades que vêm para o Ponto:** para cada coluna, escolha o campo do Ponto ou "não trazer". Vale também para o trazer sozinho.
-4. **Para onde:** nesta grade, ou no dia de cada tarefa (as sem data vão para hoje).
+3. **O que vem de cada tarefa:**
+   - cada coluna → campo do Ponto, ou "não trazer";
+   - **Símbolo:** "se no Notion [coluna] for [valor] → símbolo [z]". Vale a primeira regra que bater.
 
-"Ver quantas" conta sem trazer nada. "Tudo" mostra quantas tarefas serão importadas, pede confirmação e pede para escrever CONFIRMAR.
+**Onde as tarefas ficam (uma fonte só):**
+- Cada tarefa trazida mora na lista do dia dela; as sem data vão para hoje.
+- Se você abrir o "Trazer…" a partir de uma lista do dia, as tarefas daquele dia entram nessa lista.
+- Numa folha de caderno (sem data), entram na própria grade.
+- Para ver as tarefas em outra grade, use o ⋯ da lista › Mostrar › "Todas as tarefas dos dias". Ela junta as tarefas de todas as listas do dia, da semana, do mês, do ano ou do período da página, com filtros e cores. Marcar ali marca na lista do dia, e o que você escreve entra na lista de hoje.
+- Trazer a partir de uma lista vazia numa página de semana, mês, ano ou período faz essa lista passar a mostrar as tarefas dos dias.
+
+A **prévia** aparece sozinha e muda junto com as escolhas: quantas tarefas, quais (nome, símbolo, dia), quais são novas e quais já estão no Ponto. O botão diz "Trazer N tarefas". Em "Tudo", ainda pede confirmação e para escrever CONFIRMAR.
+
+## Trazer sozinho
+- Roda ao abrir o app, ao atualizar a página e ao voltar para o app depois de um minuto fora. Também roda a cada 15 minutos com o app aberto.
+- Se a conexão ainda não estiver pronta ao abrir, tenta de novo algumas vezes nos primeiros segundos.
+- Usa o período escolhido, a mesma coluna de data, os filtros, as propriedades e as regras de símbolo do "Trazer…". Não traz as sem data.
+- Quando traz algo, aparece um aviso curto (ex.: "Do Notion: 2 novas").

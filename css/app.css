@@ -1056,3 +1056,41 @@ button[disabled] { opacity: .4; pointer-events: none; }
 .pgo { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; margin: 16px 0 4px; }
 .pgo .btn { width: 100%; justify-content: center; }
 details.fold > summary, details.fold > summary .fsum b { color: var(--ink); }
+/* prévia do trazer */
+.pv { margin: 16px 0 10px; padding: 10px 12px; border-radius: 12px; background: var(--bg); }
+.pv.busy { opacity: .6; }
+.pv.err { color: var(--red); }
+.pv p { margin: 0 0 6px; font-size: 14.5px; }
+.pv ul { list-style: none; margin: 0; padding: 0; }
+.pv li { display: flex; gap: 8px; align-items: baseline; padding: 4px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.pv li span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv li small { color: var(--muted); flex: none; font-size: 12.5px; }
+.pv li.dn span { text-decoration: line-through; color: var(--muted); }
+.muted.warn { color: var(--red); }
+.srule { padding: 8px 0; border-bottom: 1px solid var(--soft); display: flex; flex-direction: column; gap: 6px; }
+.srl { display: flex; align-items: center; gap: 6px; }
+.srl select, .srl input { flex: 1; min-width: 0; }
+.srl .sym { width: auto; min-height: 0; margin: 0; }
+.pv li .sym { width: auto; min-height: 0; margin: 0; flex: none; }
+.ty-semana .wd[data-calday], .ty-semana .wd[data-go] { cursor: pointer; }
+/* busca */
+.gear.srch { right: calc(max(14px, env(safe-area-inset-right)) + 44px); }
+.sbox input { width: 100%; font-size: 17px; padding: 12px 14px; border-radius: 12px; }
+#sres { margin-top: 10px; }
+.sres { background: var(--paper); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.sr { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 10px 14px; border-top: 1px solid var(--line); }
+.sr:first-child { border-top: 0; }
+.sr .sym { width: auto; min-height: 0; margin: 0; flex: none; }
+.srt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.srt b { font-weight: 400; font-size: 15.5px; overflow: hidden; text-overflow: ellipsis; }
+.srt small { color: var(--muted); font-size: 12.5px; }
+.sr.dn .srt b { text-decoration: line-through; color: var(--muted); }
+mark { background: color-mix(in srgb, var(--ink) 14%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
+/* pendentes */
+.pend { display: flex; align-items: center; gap: 10px; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 8px 8px 8px 14px; margin: 0 0 12px; font-size: 14.5px; }
+.pendrow { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 8px 0; border-bottom: 1px solid var(--soft); }
+.pendrow .sym { width: auto; min-height: 0; margin: 0; }
+.ck2 { width: 22px; height: 22px; border: 1.5px solid var(--line); border-radius: 6px; display: grid; place-items: center; font-size: 13px; flex: none; }
+.pendrow[aria-pressed="true"] .ck2 { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+.dsadd { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.dsadd input { flex: 1; min-width: 0; }

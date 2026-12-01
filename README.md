@@ -64,7 +64,7 @@ O login usa o mesmo projeto do Firebase do Atelier e da Oficina (`js/config.js`)
 - **Exportar planilha**: Ajustes › Exportar e cópia de segurança. Escolha o período e se entram dias, semanas, meses, anos e folhas.
 - **Google Agenda e notificações**: veja AGENDA-E-AVISOS.md.
 - **Tocar num dia do calendário** (do mês, da semana ou do período): abre um resumo do dia por cima da página, com os eventos da agenda, as tarefas do dia (inclusive as de outras páginas com data nesse dia, dos símbolos marcados com "aparecer nos calendários") e o botão "Ir para o dia". Para ir direto para o dia, escolha isso no ⋯ do calendário.
-- **Calendário "só o dia"**: no ⋯ do calendário, em "Mostrar", escolha "Só o dia, como agenda". Ele mostra os eventos do Google Agenda em ordem (dia todo primeiro, depois por horário, com uma linha vermelha na hora atual) e as tarefas dos símbolos marcados com "aparecer nos calendários". As setas mudam o dia; tocar num evento abre para editar.
+- **Agenda do dia** (tipo de grade em Tempo): mostra os eventos do Google Agenda em ordem (dia todo primeiro, depois por horário, com uma linha vermelha na hora atual) e as tarefas do dia. As setas mudam o dia; tocar num evento abre para editar.
 - **Carta**: uma grade em forma de envelope. Dentro vai qualquer outro tipo de grade (lista, texto, imagem…), que só aparece quando você toca no envelope. Dá para pôr senha (Ajustes da grade › Senha) e escolher a cor do envelope e o selo (estrela, um desenho, uma letra ou sem selo) e a cor dele. A carta se fecha sozinha quando você sai da página. A senha impede que o conteúdo apareça para quem pegar o app, mas não criptografa os dados.
 - **Cada calendário escolhe o que mostra**: no ⋯ de um calendário (mês, só o dia, período ou semana), escolha quais tipos de tarefa e quais agendas do Google aparecem nele. Sem escolha própria, o mês e o dia seguem os símbolos marcados em Ajustes, a semana mostra tudo, e as agendas do Google são as escolhidas em Ajustes.
 - **Tarefa → evento**: nos detalhes de uma tarefa, "Enviar para o Google Agenda…" abre o evento já com o texto, a data e as notas da tarefa. Você ajusta horário, agenda (qualquer uma em que possa escrever), cor, local, lembrete e repetição. Depois o botão vira "Ver evento no Google Agenda".
@@ -167,3 +167,26 @@ Em Ajustes › Exportar, cópia e apagar › "Escolher o que apagar…", um inte
 - tarefas (todas ou só as concluídas), listas das rotinas, textos das grades, hábitos, humor, contadores e pomodoros;
 - de quando: tudo, antes de hoje ou entre duas datas.
 Mostra o que vai ser apagado e pede para escrever APAGAR.
+
+## Listas: "Todas as tarefas dos dias"
+
+- No ⋯ de uma lista › Mostrar: "Os itens desta grade" (padrão) ou "Todas as tarefas dos dias". A segunda junta as tarefas de todas as listas dos dias que a página cobre (dia, semana, mês, ano ou período), inclusive as vindas do Notion.
+- Filtros, cores, marcar como feito e abrir a tarefa funcionam normalmente e agem na lista de origem. O que se escreve nela entra na lista de hoje (ou do primeiro dia da página).
+- Tarefas trazidas do Notion que, em versões antigas, ficaram escondidas dentro de grades ligadas voltam para a lista da página na primeira abertura.
+
+## Rotinas nas visualizações, agenda do dia e semana
+
+- **O que aparece aqui:** calendários (mês, semana, agenda do dia, período) e listas "Todas as tarefas dos dias" têm, no ⋯:
+  - um interruptor "Tarefas das listas";
+  - **um interruptor para cada rotina**, todos desligados por padrão; rotinas novas não entram sozinhas.
+- As tarefas de rotina continuam morando na rotina (a grade "Rotina" segue existindo). As que têm dia aparecem no dia delas. As sem dia não aparecem em dia nenhum, só nas listas, sem data. Marcar num lugar marca no outro.
+- Saiu o botão "Copiar os itens de uma rotina para esta lista", que criava duplicatas.
+- **Agenda do dia** virou um tipo de grade próprio (Tempo › Agenda do dia), separado do calendário do mês. Grades antigas "mês mostrando só o dia" viram agenda sozinhas.
+- **Calendário da semana:** tocar em qualquer parte da linha de um dia abre o resumo do dia. A bolinha de marcar e o "+" continuam com a função deles.
+
+## Buscar, pendentes e mudar várias de uma vez
+
+- **Buscar**: a lupa no topo da Casa (ou o atalho “Buscar” na barra de baixo, em Ajustes › Abertura e barra) procura em tarefas, notas das tarefas, textos e nomes de folhas, sem ligar para acentos. Tocar numa tarefa abre o dia dela já com a tarefa aberta.
+- **Não feitas de dias anteriores**: na página de hoje aparece um aviso quando sobraram tarefas sem fazer nos últimos 30 dias. “Trazer para hoje” move todas; “escolher” deixa marcar quais; “×” esconde o aviso até amanhã. Recorrentes e símbolos que não se marcam (ex.: compromisso) ficam de fora.
+- **Mudar todas de uma vez**: na folha de qualquer tarefa, “Mudar todas desta lista…” (ou lápis › ⋯ da grade › “Mudar todas as tarefas desta lista…”). Escolha uma propriedade (ex.: Arquivo), “Feita” ou “Símbolo”, o valor, e aplique a todas as tarefas que a lista mostra agora (respeita o filtro dela; numa lista “todas as tarefas dos dias”, muda cada tarefa no dia dela). As que estão no Notion são atualizadas lá.
+- **Pop-up do dia** (toque num dia do calendário): agora tem um campo para criar uma tarefa direto naquele dia.

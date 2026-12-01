@@ -720,6 +720,16 @@ function notionCond(c, q) {
   return null;
 }
 export const PULL_TYPES = ['checkbox', 'select', 'status', 'multi_select', 'title', 'rich_text', 'url', 'email', 'phone_number', 'number', 'date', 'relation', 'formula'];
+/** Coluna de data que filtra o período ao trazer (uma só, para não vir nada inesperado). */
+export function dateColOf(c) {
+  const ok = (k) => k && c.schema?.[k] === 'date';
+  if (ok(c.pullDate)) return [c.pullDate];
+  const m = (c.map || []).find((x) => ['due', 'day'].includes(x.f) && x.dir !== 'out' && ok(x.prop));
+  if (m) return [m.prop];
+  for (const k of ['Data', 'Prazo']) if (ok(k)) return [k];
+  const any = Object.keys(c.schema || {}).find((k) => c.schema[k] === 'date' && !['Criada em', 'Concluída em'].includes(k));
+  return any ? [any] : [];
+}
 export async function pull(c, start, end, dest, conds, opt = {}) {
   if (!c.schema) await loadSchema(c, false);
   const id = await ds(c);
@@ -727,7 +737,8 @@ export async function pull(c, start, end, dest, conds, opt = {}) {
   // coluna de data: primeiro a que você ligou à Data (ou ao Dia da página); depois Data/Prazo; depois qualquer outra
   const mapped = (fs) => (c.map || []).filter((m) => m.prop && m.dir !== 'out' && fs.includes(m.f) && c.schema?.[m.prop] === 'date').map((m) => m.prop);
   const skipD = new Set([...mapped(['doneAt', 'created']), 'Criada em', 'Concluída em']);
-  const useDates = [...new Set([...mapped(['due', 'day']), 'Data', 'Prazo', ...dateProps.filter((k) => !skipD.has(k))])].filter((k) => c.schema?.[k] === 'date');
+  // UMA coluna de data decide o período: a escolhida no Trazer…, senão a ligada à Data, senão Data/Prazo, senão a primeira
+  const useDates = dateColOf(c).filter((k) => c.schema?.[k] === 'date');
   const dueMapped = mapped(['due']).length > 0;
   // O Notion só aceita filtros com até dois níveis (ou → e → coluna). Por isso tudo vira
   // "uma das alternativas", e cada alternativa é uma lista de condições que valem juntas.
@@ -761,7 +772,7 @@ export async function pull(c, start, end, dest, conds, opt = {}) {
     known.set('pid:' + it.id, { p, it });
   }
   let added = 0, updated = 0, undated = 0;
-  const dayPages = new Map();
+  const dayPages = new Map(), preview = [];
   const touched = new Set();
   for (const r of results) {
     const P = r.properties || {};
@@ -775,7 +786,7 @@ export async function pull(c, start, end, dest, conds, opt = {}) {
     const day = firstDate(P, useDates);
     const done = !!fixed.done, due = fixed.due || '', notes = fixed.notes || '';
     const ref = known.get(r.id.replace(/-/g, '')) || (P['ID Ponto'] ? known.get('pid:' + pt(P['ID Ponto'])) : null);
-    if (opt.dry) { if (ref) updated++; else { added++; if (!day) undated++; } continue; } // só contar, sem mudar nada
+    if (opt.dry) { if (ref) updated++; else { added++; if (!day) undated++; } if (preview.length < 60) preview.push({ text, day, isNew: !ref, done, cat: fromNotion(P, { cat: '', props: {} }, c).cat }); continue; } // só contar, sem mudar nada
     if (ref) {
       const it = ref.it, before = JSON.stringify(it);
       Object.assign(it, { text, ...fixed, nid: r.id, ndb: c.id });
@@ -794,14 +805,14 @@ export async function pull(c, start, end, dest, conds, opt = {}) {
       if (!day) undated++;
       const k = day || opt.undated;
       p = dayPages.get(k) || dest.days(k); dayPages.set(k, p); // a mesma página para todas as tarefas do mesmo dia
-      t = p.tiles.find((x) => x.type === 'lista' && !x.link && connFor(x)?.id === c.id) || p.tiles.find((x) => x.type === 'lista' && !x.link && !x.rtid);
+      t = dest.pick?.(p) || p.tiles.find((x) => x.type === 'lista' && !x.link && !x.from && connFor(x)?.id === c.id) || p.tiles.find((x) => x.type === 'lista' && !x.link && !x.rtid && !x.from);
       if (!t) { t = tile('lista', { title: 'Tarefas', showTitle: false }); p.tiles.unshift(t); }
     }
     t.items.push(it);
     touched.add(p); added++;
   }
-  touched.forEach((p) => savePage(p));
-  if (opt.dry) return { added, updated, total: results.length, undated, dry: true };
+  touched.forEach((p) => { delete p.virtual; savePage(p); });
+  if (opt.dry) return { added, updated, total: results.length, undated, dry: true, preview, dateCol: useDates[0] || '' };
   return { added, updated, total: results.length, undated, dateCols: useDates };
 }
 export { clone };
