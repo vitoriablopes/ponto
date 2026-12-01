@@ -729,21 +729,21 @@ export async function pull(c, start, end, dest, conds, opt = {}) {
   const skipD = new Set([...mapped(['doneAt', 'created']), 'Criada em', 'Concluída em']);
   const useDates = [...new Set([...mapped(['due', 'day']), 'Data', 'Prazo', ...dateProps.filter((k) => !skipD.has(k))])].filter((k) => c.schema?.[k] === 'date');
   const dueMapped = mapped(['due']).length > 0;
-  let filter;
+  // O Notion só aceita filtros com até dois níveis (ou → e → coluna). Por isso tudo vira
+  // "uma das alternativas", e cada alternativa é uma lista de condições que valem juntas.
+  let dateAlts = [[]];
   if (start && end) {
     if (!useDates.length) throw new Error('Esse banco não tem coluna de data para filtrar por período. Em “O quê”, escolha trazer tudo, ou ligue uma coluna de data à “Data” em Propriedades casadas.');
-    const range = (prop) => ({ and: [{ property: prop, date: { on_or_after: start } }, { property: prop, date: { on_or_before: end } }] });
-    filter = useDates.length === 1 ? range(useDates[0]) : { or: useDates.slice(0, 2).map(range) };
-    if (opt.undated) { // também as que não têm data nenhuma
-      const empty = useDates.length === 1 ? { property: useDates[0], date: { is_empty: true } } : { and: useDates.slice(0, 2).map((prop) => ({ property: prop, date: { is_empty: true } })) };
-      filter = { or: [...(filter.or || [filter]), empty] };
-    }
+    const cols = useDates.slice(0, 2);
+    dateAlts = cols.map((prop) => [{ property: prop, date: { on_or_after: start } }, { property: prop, date: { on_or_before: end } }]);
+    if (opt.undated) dateAlts.push(cols.map((prop) => ({ property: prop, date: { is_empty: true } }))); // também as sem data nenhuma
   }
   const cf = (conds?.list || []).filter((q) => q.prop).map((q) => notionCond(c, q)).filter(Boolean);
-  if (cf.length) {
-    const group = cf.length === 1 ? cf[0] : { [conds.join === 'ou' ? 'or' : 'and']: cf };
-    filter = filter ? { and: [filter, group] } : group;
-  }
+  const condAlts = !cf.length ? [[]] : conds?.join === 'ou' ? cf.map((x) => [x]) : [cf];
+  const alts = [];
+  for (const d of dateAlts) for (const k of condAlts) { const all = [...d, ...k]; if (all.length) alts.push(all); }
+  const one = (all) => (all.length === 1 ? all[0] : { and: all });
+  const filter = !alts.length ? null : alts.length === 1 ? one(alts[0]) : { or: alts.map(one) };
   const results = [];
   let cursor;
   do {
@@ -754,13 +754,14 @@ export async function pull(c, start, end, dest, conds, opt = {}) {
 
   // títulos das páginas relacionadas, para trazer o nome em vez do código
   const relProps = new Set([...(c.map || []).filter((m) => m.dir !== 'out').map((m) => m.prop), ...rules(c).filter((r) => r.dir !== 'out').map((r) => r.prop)].filter((k) => c.info?.[k]?.type === 'relation'));
-  for (const k of relProps) { try { await relPages(c, k); } catch (e) { console.warn(e); } }
+  if (!opt.dry) for (const k of relProps) { try { await relPages(c, k); } catch (e) { console.warn(e); } }
   const known = new Map();
   for (const p of Object.values(S.pages)) for (const t of p.tiles || []) for (const it of t.items || []) {
     if (it.nid) known.set(it.nid.replace(/-/g, ''), { p, it });
     known.set('pid:' + it.id, { p, it });
   }
   let added = 0, updated = 0, undated = 0;
+  const dayPages = new Map();
   const touched = new Set();
   for (const r of results) {
     const P = r.properties || {};
@@ -774,6 +775,7 @@ export async function pull(c, start, end, dest, conds, opt = {}) {
     const day = firstDate(P, useDates);
     const done = !!fixed.done, due = fixed.due || '', notes = fixed.notes || '';
     const ref = known.get(r.id.replace(/-/g, '')) || (P['ID Ponto'] ? known.get('pid:' + pt(P['ID Ponto'])) : null);
+    if (opt.dry) { if (ref) updated++; else { added++; if (!day) undated++; } continue; } // só contar, sem mudar nada
     if (ref) {
       const it = ref.it, before = JSON.stringify(it);
       Object.assign(it, { text, ...fixed, nid: r.id, ndb: c.id });
@@ -790,14 +792,16 @@ export async function pull(c, start, end, dest, conds, opt = {}) {
     else {
       if (!day && !opt.undated) { undated++; continue; }
       if (!day) undated++;
-      p = dest.days(day || opt.undated);
-      t = p.tiles.find((x) => x.type === 'lista' && connFor(x)?.id === c.id) || p.tiles.find((x) => x.type === 'lista');
+      const k = day || opt.undated;
+      p = dayPages.get(k) || dest.days(k); dayPages.set(k, p); // a mesma página para todas as tarefas do mesmo dia
+      t = p.tiles.find((x) => x.type === 'lista' && !x.link && connFor(x)?.id === c.id) || p.tiles.find((x) => x.type === 'lista' && !x.link && !x.rtid);
       if (!t) { t = tile('lista', { title: 'Tarefas', showTitle: false }); p.tiles.unshift(t); }
     }
     t.items.push(it);
     touched.add(p); added++;
   }
   touched.forEach((p) => savePage(p));
+  if (opt.dry) return { added, updated, total: results.length, undated, dry: true };
   return { added, updated, total: results.length, undated, dateCols: useDates };
 }
 export { clone };

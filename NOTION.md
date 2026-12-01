@@ -103,3 +103,11 @@ As tarefas com data no período vão para as páginas dos dias; o que já existe
 - Ao trazer, só muda no Ponto o que tem coluna no Notion (casada ou com o nome padrão). O que não tem coluna fica como está, e nada é apagado.
 - No "Trazer…", vêm também as tarefas sem data nenhuma: vão para o dia de hoje, ou para a grade escolhida em "Onde colocar". O trazer automático continua trazendo só as que têm data no período.
 - Se nada vier, confira as condições em "Só o que no Notion…" do Trazer…: elas também valem para o trazer automático.
+
+## Trazer…, em quatro passos
+1. **O quê:** hoje, esta semana, próximos 7 dias, este mês, entre datas ou tudo. Há também a opção de incluir as tarefas sem data.
+2. **Filtros do Notion:** condições nas colunas, valendo todas ou basta uma.
+3. **Propriedades que vêm para o Ponto:** para cada coluna, escolha o campo do Ponto ou "não trazer". Vale também para o trazer sozinho.
+4. **Para onde:** nesta grade, ou no dia de cada tarefa (as sem data vão para hoje).
+
+"Ver quantas" conta sem trazer nada. "Tudo" mostra quantas tarefas serão importadas, pede confirmação e pede para escrever CONFIRMAR.

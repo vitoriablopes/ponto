@@ -144,3 +144,26 @@ Veja `NOTION.md` (conector na Cloudflare, vários bancos, regras, templates, fó
 - Ao tocar em "+", o campo "Nova linha" fica logo abaixo da última tarefa.
 - Notion: o cartão do banco mostra qual coluna é a Data e qual é a Concluída, e um toque liga as que faltam. Uma tarefa sem data própria vai para o Notion com o dia da página onde está. A "Esta semana" do Trazer… segue o primeiro dia da semana do app. O resultado aparece logo abaixo dos botões.
 - Textos mais claros (rotina no modo de edição, recorrentes no ⋯ da grade, "1 banco conectado").
+
+## Ajustes refeitos (30/11, noite)
+
+- Visual único: botões de opção em pílulas, interruptores para ligar e desligar, textos curtos, títulos iguais em todas as seções.
+- Seções que abrem e fecham: cada rotina, lista de períodos, propriedade e banco do Notion aparece numa linha com o resumo e abre ao tocar.
+- "A semana começa no" foi para Aparência. "Ao abrir o app" vem antes da barra de baixo. A barra ficou com duas linhas por atalho.
+- Notion: conta, um cartão por banco (com "Enviar sozinho" e "Trazer sozinho"), "Conectar outro banco" e "Avançado" (endereço do conector).
+- Trazer sozinho: sempre ao abrir o app (ou voltar para ele) e a cada 15 minutos, sem opção de intervalo.
+
+## Quando acontece: em relação a outra data
+
+Em recorrentes, rotinas e modelos, "Em relação a outra data…" funciona em três passos:
+1. **Em relação a:** nª [dia] do mês, um dia do mês, uma data, ou começo ou fim de um período.
+2. **Quando:** depois, antes, na mesma semana ou no próprio dia.
+3. **Contar:** por dia da semana (vários dias; 1ª, 2ª, 3ª, 4ª, a última ou a primeira do mês, ou todas no mês; com ou sem o próprio dia) ou por dias corridos (vários números, como 1 e 2 dias antes).
+A folha mostra o resumo em português e as próximas datas.
+
+## Apagar dados
+
+Em Ajustes › Exportar, cópia e apagar › "Escolher o que apagar…", um interruptor para cada tipo de dado:
+- tarefas (todas ou só as concluídas), listas das rotinas, textos das grades, hábitos, humor, contadores e pomodoros;
+- de quando: tudo, antes de hoje ou entre duas datas.
+Mostra o que vai ser apagado e pede para escrever APAGAR.
