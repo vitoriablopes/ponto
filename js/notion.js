@@ -389,7 +389,7 @@ function mapOut(f, it, p, type, info) {
     const yes = opts.find((o) => /conclu|feit|done|complet|pronto/i.test(o)), no = opts.find((o) => /n[aã]o|to ?do|a fazer|pendente|not started|iniciar/i.test(o));
     return it.done ? yes || 'Concluído' : no || opts[0] || 'Não iniciado';
   }
-  if (f === 'due') return it.due || '';
+  if (f === 'due') return it.due || (p?.kind === 'd' ? p.key : ''); // sem data própria: vale o dia da página onde está
   if (f === 'notes') return it.notes || '';
   if (f === 'cat') return S.cfg.cats.find((x) => x.id === it.cat)?.name || '';
   if (f === 'done') return it.done ? 'sim' : 'não';

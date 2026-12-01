@@ -128,3 +128,19 @@ Veja `NOTION.md` (conector na Cloudflare, vários bancos, regras, templates, fó
 
 - "Usar esta página como padrão" e o "Usar como modelo" dos períodos agora guardam também a arrumação personalizada do computador e da paisagem. "Voltar ao padrão" a aplica.
 - No modelo de períodos, os próximos períodos da lista mudam junto, inclusive os que já foram abertos, e o que já estava escrito neles fica. Não mudam os que você personalizou: grades ou arrumação diferentes das do modelo, ou algo escrito numa grade que o novo modelo não tem.
+
+## Apagar itens das listas
+
+- Em Ajustes › Exportar, cópia e apagar › "Apagar itens das listas…": apaga as tarefas e os itens de todas as listas, inclusive as das cartas e das rotinas. Pede confirmação duas vezes; na segunda é preciso escrever APAGAR.
+- Ficam os modelos, as grades das páginas, os textos, hábitos, humor, contadores, ajustes e aplicativos conectados. Nada é apagado no Notion nem no Google Agenda.
+- As tarefas recorrentes voltam a pôr a próxima.
+
+## Revisão geral (30/11)
+
+- Grade sem buracos: cada grade ocupa exatamente a sua altura. Uma grade de altura fixa ao lado de uma automática não deixa mais linhas vazias embaixo.
+- Na lista, a data de uma tarefa não aparece quando é o próprio dia da página.
+- Paisagem mais compacta (títulos, espaçamento e linhas das listas), para o conteúdo encolher menos. Lá, as grades são medidas pelo conteúdo, não pela altura do celular.
+- Folha da tarefa: "Concluída em" só aparece quando a tarefa está concluída, e "Criada em" só quando há data.
+- Ao tocar em "+", o campo "Nova linha" fica logo abaixo da última tarefa.
+- Notion: o cartão do banco mostra qual coluna é a Data e qual é a Concluída, e um toque liga as que faltam. Uma tarefa sem data própria vai para o Notion com o dia da página onde está. A "Esta semana" do Trazer… segue o primeiro dia da semana do app. O resultado aparece logo abaixo dos botões.
+- Textos mais claros (rotina no modo de edição, recorrentes no ⋯ da grade, "1 banco conectado").

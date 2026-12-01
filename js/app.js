@@ -1106,9 +1106,28 @@ addEventListener('resize', () => {
     wideW = innerWidth; render();
   }, 200);
 });
+/**
+ * Linhas da grade com altura fixa: cada grade de altura automática ocupa um número inteiro de linhas.
+ * Sem isso, uma grade de altura fixa ao lado de uma automática deixava linhas vazias embaixo.
+ */
+function snapRows() {
+  const grids = [...view.querySelectorAll('.grid:not(.fit):not(.land):not(.cols), .grid.cols > .dcol')];
+  if (!grids.length) return;
+  const gap = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--gap')) || 10, U = 2;
+  for (const g of grids) {
+    g.classList.add('snap');
+    const ts = [...g.children].filter((t) => t.classList.contains('tile') && !t.classList.contains('zoomed'));
+    ts.forEach((t) => t.classList.add('measure'));
+    const hs = ts.map((t) => t.getBoundingClientRect().height);
+    ts.forEach((t, i) => { t.classList.remove('measure'); t.style.gridRow = 'span ' + Math.max(1, Math.ceil((hs[i] + gap) / U)); });
+  }
+}
+let rowSnapT = 0;
+const rowSnapSoon = () => { cancelAnimationFrame(rowSnapT); rowSnapT = requestAnimationFrame(snapRows); };
 function sizeAreas() {
   view.querySelectorAll('textarea.ta').forEach(autosize);
   layoutWide();
+  snapRows();
   const fg = view.querySelector('.grid.fit'); if (fg && !editing) fitCollapse(fg);
   requestAnimationFrame(scaleFit);
   requestAnimationFrame(() => view.querySelectorAll('.tile.ov-ampliar:not(.zoomed)').forEach((el) => {
@@ -1323,7 +1342,8 @@ function tileHTML(lt, lp) {
   else if (t.type === 'carta') body = cartaHTML(t, lp);
   if (lt.link && !S2) body = `<p class="muted">A grade ligada foi apagada. ${editing ? 'Toque em ⋯ para desligar.' : ''}</p>`;
   if (coll) return `<section class="tile coll ty-${t.type}${lt.coll ? ' isc' : ''}" data-tile="${t.id}" data-xh="${h || 0}" style="--w:${w};--fw:${h || 2};">${title}</section>`;
-  if (S2 && editing) body = `<button class="lk linkb" data-golink>ligada a: ${esc(linkLabel(S2.p, S2.t))} ›</button>` + body;
+  if (S2 && editing && !lt.rtid) body = `<button class="lk linkb" data-golink>ligada a: ${esc(linkLabel(S2.p, S2.t))} ›</button>` + body;
+  else if (S2 && editing && lt.rtid) body = `<p class="linkb muted">rotina · ${esc({ dia: 'lista só deste dia', semana: 'mesma lista na semana', mes: 'mesma lista no mês' }[rotOf(lt.rtid)?.group || 'dia'] || 'mesma lista no período')}</p>` + body;
   const ov = h ? (t.ov || 'rola') : 'cresce';
   const zoomed = ZOOM === t.id;
   const fitW = lt.fitW || 'quebra', scale = fitW === 'encolhe' || (h && ov === 'encolhe');
@@ -1516,7 +1536,7 @@ function listHTML(t, p, shown = p) {
     const st = (ls === 'simbolos' ? styleOf(k.b, k.i, k.tcol && !cr ? k.color : '') : '') + (cr ? ';' + crText(cr) : '');
     return `<li${cr ? ` style="--cr:${cr.color || CR_GRAY}"` : ''} class="it${cr ? ' crul' + (cr.sym ? ' crs' : '') : ''}${it.done ? ' done' : ''}${it.done && strike ? ' strike' : ''}${ls !== 'simbolos' && it.done && !strike ? ' dim' : ''}" data-item="${it.id}">
       ${ls === 'simbolos' && k.fix ? `<button class="sym ls-${ls} fixed" data-open aria-label="${esc(k.name)}: ${esc(it.text)}">${marker(t, it, i, crSym(cr))}</button>` : `<button class="sym ls-${ls}" data-toggle aria-label="${it.done ? 'Desmarcar' : 'Concluir'}: ${esc(it.text)}">${marker(t, it, i, crSym(cr))}</button>`}
-      <button class="tx" data-open style="${st}">${esc(it.text)}${it.due && t.showDue !== false ? `<span class="due${!it.done && it.due < today() ? ' late' : ''}">${t.dueFmt === 'wd' ? DIAS3[parse(it.due).getDay()] : fmtShort(it.due)}</span>` : ''}${(t.showProps || []).map((pid) => { const pr = S.cfg.props.find((x) => x.id === pid), tx = pr && propText(it, pr); return tx ? `<span class="pv">${esc(tx)}</span>` : ''; }).join('')}</button></li>`;
+      <button class="tx" data-open style="${st}">${esc(it.text)}${it.due && t.showDue !== false && !(shown?.kind === 'd' && it.due === shown.key && t.dueFmt !== 'wd') ? `<span class="due${!it.done && it.due < today() ? ' late' : ''}">${t.dueFmt === 'wd' ? DIAS3[parse(it.due).getDay()] : fmtShort(it.due)}</span>` : ''}${(t.showProps || []).map((pid) => { const pr = S.cfg.props.find((x) => x.id === pid), tx = pr && propText(it, pr); return tx ? `<span class="pv">${esc(tx)}</span>` : ''; }).join('')}</button></li>`;
   }).join('');
   const ph = !t.showTitle && t.title && !t.items.length ? t.title : 'Nova linha';
   const badge = editing && (filtered(t) || (t.sort && t.sort !== 'manual')) ? `<p class="fbadge">${filtered(t) ? `filtro: mostrando ${vis.length} de ${t.items.length}` : ''}${t.sort && t.sort !== 'manual' ? `${filtered(t) ? ' · ' : ''}ordem: ${{ prazo: 'prazo', simbolo: 'símbolo', alfa: 'A–Z', recentes: 'mais novas' }[t.sort]}` : ''}</p>` : '';
@@ -2085,6 +2105,7 @@ function notionHTML() {
   const list = cs.map((c) => `<div class="conn" data-conn="${c.id}">
     <div class="row"><input class="grow" data-cname value="${esc(c.name)}" aria-label="Nome do banco"></div>
     <p class="muted">${c.schema ? `${Object.keys(c.schema).length} colunas · ${(c.templates || []).length} templates` : 'Colunas ainda não lidas'}</p>
+    ${c.schema ? mapStatus(c) : ''}
     <div class="row">${seg('cauto', c.auto === false ? 0 : 1, [[1, 'Envio automático'], [0, 'Só quando eu mandar']])}</div>
     <div class="chips"><button data-csend>Enviar…</button><button data-cpull>Trazer…</button><button class="lk" data-cschema>atualizar colunas e templates</button></div>
     ${autoPullHTML(c)}
@@ -2114,8 +2135,17 @@ const SET_GROUPS = [
   ['Diário', [['periodos', 'Períodos', 'Trimestres, semestres da faculdade, férias…', ['Períodos']], ['simbolos', 'Símbolos', 'Formas, cores, atalhos e comportamento', ['Símbolos']], ['propriedades', 'Propriedades das tarefas', 'Campos extras das tarefas', ['Propriedades das tarefas']], ['recorrentes', 'Tarefas recorrentes', 'Repetem; a próxima entra quando passa o dia da anterior', ['Tarefas recorrentes']], ['rotinas', 'Rotinas', 'Listas com nome e ordem, que podem valer para vários dias', ['Rotinas']], ['modelos', 'Modelos', 'Como nasce cada dia, semana, mês e ano', ['Modelos']]]],
   ['Acompanhar', [['habitos', 'Hábitos', 'Os hábitos que você marca', ['Hábitos']], ['humor', 'Humor', 'Quais humores existem e suas cores', ['Humor']], ['contadores', 'Contadores', 'O que contar e as metas', ['Contadores']]]],
   ['Conexões', [['notion', 'Notion', 'Bancos, propriedades casadas e regras', ['Notion']], ['agenda', 'Google Agenda', 'Eventos no calendário do Ponto', ['Google Agenda']], ['avisos', 'Notificações', 'Lembretes para abrir o Ponto', ['Notificações']]]],
-  ['Dados', [['dados', 'Exportar e cópia de segurança', 'Planilha por período e backup', ['Exportar planilha', 'Cópia de segurança']]]],
+  ['Dados', [['dados', 'Exportar, cópia e apagar', 'Planilha por período, backup e apagar itens', ['Exportar planilha', 'Cópia de segurança', 'Apagar itens das listas']]]],
 ];
+/** Linha curta no cartão do banco: qual coluna é a data e qual é o "feito" (ou o aviso de que falta ligar). */
+function mapStatus(c) {
+  const m = (f) => (c.map || []).find((x) => x.f === f && x.prop && x.dir !== 'out' && c.schema?.[x.prop]);
+  const date = m('due')?.prop || m('day')?.prop || (c.schema.Data === 'date' ? 'Data' : c.schema.Prazo === 'date' ? 'Prazo' : '');
+  const done = m('done')?.prop || (c.schema.Feito === 'checkbox' ? 'Feito' : c.schema.Status === 'status' ? 'Status' : '');
+  const anyDate = Object.values(c.schema).includes('date');
+  return `<p class="mapst">${date ? `Data ↔ <b>${esc(date)}</b>` : `<span class="warn">${anyDate ? 'Nenhuma coluna de data ligada à Data' : 'Este banco não tem coluna de data'}</span>`} · ${done ? `Concluída ↔ <b>${esc(done)}</b>` : '<span class="warn">“Concluída” sem coluna</span>'}</p>
+    ${(!date && anyDate) || (!done && Object.values(c.schema).some((ty) => ['checkbox', 'status'].includes(ty))) ? `<div class="chips">${!date && anyDate ? '<button data-mquick="due">Ligar a coluna de data</button>' : ''}${!done && Object.values(c.schema).some((ty) => ['checkbox', 'status'].includes(ty)) ? '<button data-mquick="done">Ligar a caixinha de concluída</button>' : ''}</div><p class="muted">Liga à coluna do tipo certo (de preferência com o mesmo nome). Dá para trocar em “Regras, templates e fórmulas › Propriedades casadas”.</p>` : ''}`;
+}
 function settingsView() {
   const html = settingsHTML();
   const parts = html.split(/(?=<section class="set)/).slice(1);
@@ -2126,7 +2156,7 @@ function settingsView() {
     const body = parts.filter((x) => sec[3].includes(titleOf(x))).map((x) => (sec[3].length === 1 ? x.replace(/<h2>[^<]*<\/h2>/, '') : x)).join('');
     return `<header class="ph"><div class="pht"><p class="kick"><a class="lk" href="#ajustes">‹ Ajustes</a></p><h1 class="ts-m">${sec[1]}</h1></div></header><div class="setbody">${body}</div>`;
   }
-  const extra = (k) => (k === 'conta' ? (S.user ? esc(S.user.email || S.user.name) : 'Sem login: tudo fica só neste aparelho') : k === 'notion' ? (NT.ready() ? NT.conns().length + ' banco(s) conectado(s)' : 'Não conectado') : k === 'agenda' ? (S.cfg.gcal?.on ? 'Conectada' : 'Não conectada') : '');
+  const extra = (k) => (k === 'conta' ? (S.user ? esc(S.user.email || S.user.name) : 'Sem login: tudo fica só neste aparelho') : k === 'notion' ? (NT.ready() ? (NT.conns().length === 1 ? '1 banco conectado' : NT.conns().length + ' bancos conectados') : 'Não conectado') : k === 'agenda' ? (S.cfg.gcal?.on ? 'Conectada' : 'Não conectada') : '');
   return `<header class="ph"><div class="pht"><h1 class="ts-m">Ajustes</h1></div></header>
     ${SET_GROUPS.map(([g, xs]) => `<p class="lab setg">${g}</p><div class="setlist">${xs.map(([k, t, d]) => `<a class="setrow" href="#ajustes/${k}"><span><b>${t}</b><small>${esc(extra(k) || d)}</small></span><i aria-hidden="true">›</i></a>`).join('')}</div>`).join('')}`;
 }
@@ -2170,6 +2200,7 @@ function settingsHTML() {
   <section class="set"><h2>Notificações</h2>${avisosHTML()}</section>
   <section class="set"><h2>Exportar planilha</h2><p class="muted">Baixa um arquivo de planilha (.xlsx, abre no Excel e no Google Planilhas) com tarefas, textos, hábitos, contadores e humor do período que você escolher.</p><button class="btn" data-xlsx>Exportar planilha…</button></section>
   <section class="set"><h2>Cópia de segurança</h2><div class="chips"><button data-export>Baixar cópia (.json)</button><label class="btn">Restaurar cópia<input type="file" accept="application/json,.json" data-import hidden></label></div></section>
+  <section class="set"><h2>Apagar itens das listas</h2><p class="muted">Apaga as tarefas e os itens de todas as listas, em todas as páginas e cadernos (inclusive as listas das rotinas). Ficam os modelos, as grades das páginas, os textos, hábitos, humor, contadores, os ajustes e os aplicativos conectados. Nada é apagado no Notion nem no Google Agenda. Baixe uma cópia antes, se quiser poder voltar.</p><button class="btn danger" data-wipeitems>Apagar itens das listas…</button></section>
   <p class="muted foot">Ponto · seus dados ficam no aparelho e, com a conta, no Firebase.</p>`;
 }
 
@@ -2257,7 +2288,7 @@ function tileSheet(tid) {
       <div class="row"><input class="grow" data-nc placeholder="Novo contador (ex.: copos de água)" aria-label="Novo contador"><input data-ncg inputmode="numeric" placeholder="meta" aria-label="Meta" style="width:80px;flex:none"><button class="btn" data-newc>Criar</button></div>` : ''}
     ${t.type === 'lista' && !t.link ? `<p class="lab">Estilo da lista</p>${seg('ls', t.ls || 'simbolos', [['simbolos', 'Símbolos'], ['check', 'Caixinha'], ['bullets', 'Marcadores'], ['numeros', 'Números']])}
       <div class="row">${seg('sdue', t.showDue === false ? 0 : 1, [[1, 'Data ao lado'], [0, 'Sem data ao lado']])}</div>
-      ${p.kind === 'd' || p.kind === 't' && p.key === 'dia' || p.kind === 'x' ? `<p class="lab">Tarefas recorrentes</p>${seg('trot', t.rot === true ? 'sim' : t.rot === false ? 'nao' : 'auto', [['auto', 'Na primeira lista'], ['sim', 'Entram nesta'], ['nao', 'Não entram aqui']])}` : ''}
+      ${p.kind === 'd' || p.kind === 't' && p.key === 'dia' || p.kind === 'x' ? `<p class="lab">Tarefas recorrentes</p>${seg('trot', t.rot === true ? 'sim' : t.rot === false ? 'nao' : 'auto', [['auto', 'Automático'], ['sim', 'Nesta'], ['nao', 'Nunca aqui']])}<p class="muted">${t.rot === true ? 'As recorrentes do dia entram nesta lista.' : t.rot === false ? 'As recorrentes nunca entram nesta lista.' : 'Entram na primeira lista do dia.'}</p>` : ''}
       ${(S.cfg.rotinas || []).some((r) => r.v === 2) ? `<p class="lab">Copiar os itens de uma rotina para esta lista</p><div class="chips">${S.cfg.rotinas.filter((r) => r.v === 2).map((r) => `<button data-putrot="${r.id}">+ ${esc(r.name || 'Rotina')}</button>`).join('')}</div>` : ''}
       ${S.cfg.props.length ? `<p class="lab">Propriedades ao lado da tarefa</p><div class="chips">${S.cfg.props.map((pr) => `<button data-sprop="${pr.id}" aria-pressed="${(t.showProps || []).includes(pr.id)}">${esc(pr.name || 'Sem nome')}</button>`).join('')}</div>` : ''}
       ${(t.ls || 'simbolos') !== 'simbolos' ? `<div class="row">${seg('lstrike', t.lstrike === false ? 0 : 1, [[1, 'Riscar ao concluir'], [0, 'Não riscar']])}</div>` : '<p class="muted">Cada símbolo segue o que está em Ajustes › Símbolos.</p>'}
@@ -2656,8 +2687,8 @@ function itemSheet(p, tid, iid) {
     <div class="chips cats">${S.cfg.cats.map((c) => `<button data-icat="${c.id}" aria-pressed="${c.id === it.cat}">${svg(c.shape, c.color, false, 16)} ${esc(c.name)}</button>`).join('')}</div>
     <div class="props">
       <label>Data<input type="date" data-due value="${esc(it.due || '')}"></label>
-      <label>Concluída em<input type="date" data-doneat value="${esc(it.doneAt || '')}"></label>
-      <label>Criada em<span>${it.created ? fmtLong(it.created) : '—'}</span></label>
+      ${it.done || it.doneAt ? `<label>Concluída em<input type="date" data-doneat value="${esc(it.doneAt || '')}"></label>` : ''}
+      ${it.created ? `<label>Criada em<span>${fmtLong(it.created)}</span></label>` : ''}
       ${S.cfg.props.map((pr) => `<label>${esc(pr.name || 'Sem nome')}${propField(pr)}</label>`).join('')}
     </div>
     <label class="f">Notas<textarea class="ta" data-notes rows="2">${esc(it.notes || '')}</textarea></label>
@@ -3164,10 +3195,8 @@ function pageClick(b, d, t, it, dp = cur, lt = t) {
 
 /** Segunda passada (ou hoje, se for segunda) até o domingo que vem. No domingo: a semana que passou e a próxima. */
 function pullBounds() {
-  const t = parse(today()), dow = t.getDay();
-  if (dow === 0) return [addDays(t, -6), addDays(t, 7)];
-  const mon = addDays(t, -(dow - 1));
-  return [mon, addDays(mon, 6)];
+  const ws = weekStartOf(parse(today())); // a mesma semana do resto do app (começa no dia escolhido em Ajustes)
+  return [ws, addDays(ws, 6)];
 }
 const fmtR = (a, b) => `${a.getDate()}/${pad(a.getMonth() + 1)} a ${b.getDate()}/${pad(b.getMonth() + 1)}`;
 /** Trazer do Notion. opts: {conn} (vai para as páginas dos dias) ou {tile, page} (para uma grade). */
@@ -3187,7 +3216,7 @@ function autoPullHTML(c) {
     ${ap.on ? `<p class="lab">O quê</p>${seg('aprange', ap.range || 'semana', AP_RANGES)}
       <p class="lab">Quando</p>${seg('apevery', ap.every ?? 15, [[0, 'Ao abrir o app'], [15, 'E a cada 15 min'], [60, 'E a cada hora']])}
       <p class="muted">Traz para os dias as tarefas com data no período (o que já está aqui é atualizado). Usa as condições de “Só o que no Notion…” do Trazer…, se houver.${st?.at ? ` Última vez: ${new Date(st.at).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}${st.err ? ' — erro: ' + esc(st.err) : st.n ? ` (${st.n} novas/atualizadas)` : ' (nada novo)'}${(c.pullConds?.list || []).some((q) => q.prop) ? ' Atenção: há condições em “Só o que no Notion…” filtrando o que vem.' : ''}.` : ''}</p>
-      <button class="lk" data-apnow>trazer agora</button>` : '<p class="muted">Desligado: só traz quando você tocar em Trazer….</p>'}</div>`;
+      <button class="lk" data-apnow>trazer agora</button>` : '<p class="muted">Desligado: só traz quando você tocar em “Trazer…”.</p>'}</div>`;
 }
 let apBusy = false;
 /** Roda o trazer automático dos bancos que pediram (no máximo no intervalo escolhido). */
@@ -3259,8 +3288,8 @@ function pullSheet(opts = {}) {
     <button class="btn wide" data-pall>Tudo</button>
     <div class="row"><label class="f grow">De<input type="date" data-pf value="${from}"></label><label class="f grow">Até<input type="date" data-pt value="${to}"></label></div>
     <button class="btn wide" data-pr>Trazer de ${fmtR(parse(from), parse(to))}</button>
-    ${conn?.schema ? pcondsHTML() : ''}
     <p class="msg">${busy ? 'Trazendo…' : esc(msg)}</p>
+    ${conn?.schema ? pcondsHTML() : ''}
     <p class="muted">Com período, vem o que tem data dentro dele e também o que não tem data nenhuma${dest === 'grade' && opts.tile ? '' : ' (vai para hoje)'}. O que já está aqui é atualizado; o símbolo segue as regras desse banco.</p>
     ${conn ? `<div class="apbox"><p class="lab">Trazer sozinho deste banco</p>${seg('papon', conn.autoPull?.on ? 1 : 0, [[0, 'Desligado'], [1, 'Ligado']])}
       ${conn.autoPull?.on ? `${seg('paprange', conn.autoPull.range || 'semana', AP_RANGES)}<p class="muted">Ao abrir o app${(conn.autoPull.every ?? 15) ? ` e a cada ${conn.autoPull.every === 60 ? 'hora' : (conn.autoPull.every ?? 15) + ' min'}` : ''}, com as condições acima. Mais opções em Ajustes › Notion.</p>` : ''}</div>` : ''}`;
@@ -3274,7 +3303,7 @@ function pullSheet(opts = {}) {
       // no "Trazer…" vêm também as sem data: na grade escolhida, ou no dia de hoje
       const r = await NT.pull(conn, x, y, target, conn.pullConds, { undated: today() });
       if (target.tile) commit(opts.page);
-      msg = (r.added || r.updated ? `${r.added} novas · ${r.updated} atualizadas` : r.total ? `Nada novo (${r.total} já estavam iguais).` : 'Nada encontrado no Notion com esses critérios.' + ((conn.pullConds?.list || []).some((q) => q.prop) ? ' Há condições em “Só o que no Notion…” — elas podem estar deixando tudo de fora.' : '')) + (r.undated && !target.tile ? ` ${r.undated === 1 ? 'A sem data foi' : `As ${r.undated} sem data foram`} para hoje.` : '');
+      msg = (r.added || r.updated ? `${r.added} ${r.added === 1 ? 'nova' : 'novas'} · ${r.updated} ${r.updated === 1 ? 'atualizada' : 'atualizadas'}.` : r.total ? `Nada novo (${r.total} já estavam iguais).` : 'Nada encontrado no Notion com esses critérios.' + ((conn.pullConds?.list || []).some((q) => q.prop) ? ' Há condições em “Só o que no Notion…” — elas podem estar deixando tudo de fora.' : '')) + (r.undated && !target.tile ? ` ${r.undated === 1 ? 'A sem data foi' : `As ${r.undated} sem data foram`} para hoje.` : '');
     } catch (err) { msg = 'Notion: ' + err.message; }
     busy = false; redraw(); render();
   };
@@ -3586,6 +3615,22 @@ function tplNewSheet(p) {
     input(e) { if ('mdn' in e.target.dataset) m.name = e.target.value; },
   });
 }
+/** Itens das listas de todas as páginas salvas (os modelos ficam de fora). */
+function listTilesAll() {
+  const out = [];
+  const walk = (p, ts) => { for (const t of ts || []) { if (Array.isArray(t.items) && t.items.length) out.push({ p, t }); if (t.inner) walk(p, [t.inner]); } };
+  for (const p of Object.values(S.pages)) if (p && !p.del) walk(p, p.tiles);
+  return out;
+}
+const countListItems = () => listTilesAll().reduce((a, { t }) => a + t.items.length, 0);
+function wipeListItems() {
+  const touched = new Set();
+  for (const { p, t } of listTilesAll()) { t.items = []; touched.add(p); }
+  touched.forEach((p) => { delete p.virtual; savePage(p); });
+  // tarefas recorrentes: a próxima entra de novo
+  for (const r of S.cfg.recorrentes || []) { r.next = null; r.inst = null; }
+  saveCfg(); recurSoon(500);
+}
 async function settingsClick(b, d) {
   const msg = (s) => { const m = $('#msg'); if (m) m.textContent = s; };
   const nmsg = (s) => { const m = $('#nmsg'); if (m) m.textContent = s; };
@@ -3748,6 +3793,14 @@ async function settingsClick(b, d) {
     return;
   }
   if ('xlsx' in d) return exportSheet();
+  if ('wipeitems' in d) {
+    const n = countListItems();
+    if (!n) { toast('As listas já estão vazias'); return; }
+    if (!confirm(`Apagar ${n} ${n === 1 ? 'item' : 'itens'} de todas as listas? Modelos, ajustes e aplicativos conectados continuam.`)) return;
+    const w = prompt('Isso não dá para desfazer. Para confirmar, escreva APAGAR');
+    if (String(w || '').trim().toUpperCase() !== 'APAGAR') { toast('Nada foi apagado'); return; }
+    wipeListItems(); toast(`${n} ${n === 1 ? 'item apagado' : 'itens apagados'}`); render(); return;
+  }
   if ('gcon' in d) { try { GC.connect(); } catch (err) { toast(err.message); } return; }
   if ('gdiag' in d) { GDIAG = [{ ok: true, txt: 'Verificando…' }]; render(); GC.diagnose().then((r) => { GDIAG = r; render(); }).catch((err) => { GDIAG = [{ ok: false, txt: err.message }]; render(); }); return; }
   if ('greload' in d) { GC.calendars().then(() => render()).catch((err) => toast(err.message)); return; }
@@ -3775,7 +3828,7 @@ view.addEventListener('input', (e) => {
   const el = e.target, d = el.dataset;
   if (R.view === 'page') {
     const tEl = el.closest('[data-tile]'), lt = tEl && findTile(cur, tEl.dataset.tile), L = lt && tgt(cur, lt);
-    if ('ta' in d && L) { L.t.text = el.value; autosize(el); commitSoon(L.p); }
+    if ('ta' in d && L) { L.t.text = el.value; autosize(el); rowSnapSoon(); commitSoon(L.p); }
     else if (('addin' in d || 'waddin' in d) && L) slash(el, L.t, L.p);
     else if ('ptitle' in d) { cur.title = el.value; commitSoon(); }
     return;

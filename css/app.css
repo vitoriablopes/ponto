@@ -825,7 +825,8 @@ body.land .ph h1 { font-size: 24px; line-height: 1.1; margin: 0; }
 body.land .ph .kick, body.land .ph .sub { font-size: 12px; margin: 0; }
 body.land #bar a { padding-top: 8px; padding-bottom: 8px; }
 .grid.landm { grid-template-columns: repeat(var(--lc), minmax(0, 1fr)); }
-.grid.landm > .tile { grid-column: auto / span 1 !important; }
+.grid.landm > .tile { grid-column: auto / span 1 !important; height: auto !important; }
+.grid.landm > .tile.fixh .tb { flex: none; }
 .grid.land { display: flex; align-items: flex-start; gap: var(--gap); }
 .grid.land > .lcol { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: var(--gap); max-height: var(--lh); }
 .grid.land .tile { height: auto !important; flex: 0 1 var(--nh); min-height: min(var(--nh), 64px); display: flex; flex-direction: column; overflow: hidden; }
@@ -943,3 +944,18 @@ details.erm[open] > summary::before { transform: rotate(90deg); }
 .tile.coll { padding-top: 8px; padding-bottom: 8px; min-height: 0; }
 .tile.coll .tt { margin: 0; }
 .grid.fit .tile.coll { container-type: inline-size; }
+/* grade em linhas finas: cada grade ocupa exatamente a sua altura (sem linhas vazias nem sobra) */
+.grid.snap, .grid.cols > .dcol.snap { grid-auto-rows: 2px; row-gap: 0; }
+.grid.snap > .tile, .dcol.snap > .tile { align-self: start; margin-bottom: var(--gap); }
+.grid.snap > .tile.measure, .dcol.snap > .tile.measure { grid-row: span 1 !important; }
+/* paisagem: mais compacto, para o conteúdo encolher menos */
+.grid.land .tile { padding: 8px 10px 6px; }
+.grid.land .tt { margin-bottom: 2px; }
+.grid.land .tt.ts-m { font-size: 14px; } .grid.land .tt.ts-g { font-size: 17px; }
+.grid.land .tt.serif.ts-m { font-size: 16px; } .grid.land .tt.serif.ts-g { font-size: 20px; }
+.grid.land .it .sym, .grid.land .sym { min-height: 26px; }
+.grid.land .it .tx { padding-top: 3px; padding-bottom: 3px; }
+.ty-lista.adding .items { padding-bottom: 0; }
+.mapst { font-size: 13.5px; margin: 2px 0 6px; color: var(--muted); }
+.mapst b { font-weight: 500; color: var(--ink); }
+.mapst .warn { color: var(--red); }
